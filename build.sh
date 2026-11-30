@@ -1378,7 +1378,9 @@ case "${build_dir}" in
         bad_build_dir=1
         ;;
     /*)
-        [[ ${build_dir} =~ ^/[A-Za-z0-9._/-]+$ ]] || bad_build_dir=1
+        # '@' is valid in absolute paths (e.g. AD-joined homes like
+        # /home/user@org/...), so allow it alongside the safe set.
+        [[ ${build_dir} =~ ^/[A-Za-z0-9._/@-]+$ ]] || bad_build_dir=1
         ;;
     *)
         [[ ${build_dir} =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || bad_build_dir=1
