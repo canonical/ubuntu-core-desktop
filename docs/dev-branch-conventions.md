@@ -9,11 +9,13 @@ Which branches to base work on, and how to keep shared branches clean.
   `desktop/26` branch, use it and ignore any other branches — many
   older branches (old per-series names, retired variants, personal
   experiments) still exist but are stale or obsolete.
-- Do not assume `desktop/26` is the clone default: some repos have it
-  as `HEAD` (most component snaps), but others default to `main`
-  (ubuntu-core-desktop itself, the provider snaps). Always clone and
-  check out `desktop/26` explicitly — `git clone -b desktop/26` — and
-  for the repos whose CI builds from `main`, use `main`.
+- Do not assume `desktop/26` is the clone default: most repos have it
+  as `HEAD`, but the provider snaps (accountsservice, provd, fprintd,
+  boltd, geoclue) have no `desktop/26` and default to `main`, and the
+  ubuntu-desktop-provision fork defaults to `main` (it mirrors
+  upstream). Always clone and check out `desktop/26` explicitly —
+  `git clone -b desktop/26` — and for the repos whose CI builds from
+  `main`, use `main`.
 - Before starting any work, check the branch is up to date: fetch and
   confirm your local checkout matches the remote (e.g. `git pull` /
   `git status` shows no behind-commits). Working on a stale checkout
