@@ -196,6 +196,15 @@ Optional:
                               that themselves).
   --debug                     Verbose kernel/snapd console logging
                               instead of the quiet default.
+  --allow-store-asserted-snaps
+                              Keep the store assertions when a local
+                              --snap input is matched to a store revision
+                              by digest. Default: rewrite the seed so those
+                              snaps stay unasserted, because the store
+                              declaration's policy (not this repo) would
+                              otherwise decide whether the image boots.
+                              See
+                              20261201-store-assertions-deny-polkit-wedge-seeding.md.
   --minimal                   After ubuntu-image, truncate pc.img to its
                               minimal size: only the leading partitions
                               written at build time are kept (BIOS Boot +
@@ -1331,6 +1340,7 @@ minimal=0
 snaps_dir="snaps"
 build_snaps=1
 no_pkgproxy=0
+allow_store_asserted_snaps=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -1360,6 +1370,7 @@ while [[ $# -gt 0 ]]; do
         --no-build-snaps) build_snaps=0; shift ;;
         --no-pkgproxy) no_pkgproxy=1; shift ;;
         --minimal) minimal=1; shift ;;
+        --allow-store-asserted-snaps) allow_store_asserted_snaps=1; shift ;;
         --snap) extra_snaps+=("$2"); shift 2 ;;
         *)
             echo "Unknown flag: ${1}" >&2
@@ -2182,14 +2193,122 @@ done
 # at stat time. Never sharing a faked session with the static Go
 # binary is the only correct shape; it is a permanent design decision,
 # not a workaround.
-env -u FAKEROOTKEY -u LD_PRELOAD \
-  ubuntu-image snap -v \
-  --assertion "${model_account_key}" \
-  --validation=ignore \
-  --output-dir "${BUILD_DIR}" \
-  --image-size "${image_size}" \
-  "${snap_args[@]}" \
-  "${model_assert}"
+# The store is occasionally flaky (api.snapcraft.io answering with
+# connection resets, and pkgproxy - which fronts it via
+# SNAPPY_FORCE_API_URL and caches snaps/assertions - turns an upstream
+# reset into a fatal "502 cannot fetch from upstream"). That is a
+# transient network error during prepare_image, not a build problem, so
+# retry a few times before giving up. Keep the proxy: it is what makes
+# repeated builds cheap.
+ui_log="${BUILD_DIR}/ubuntu-image.log"
+attempt=1
+max_attempts=3
+while true; do
+  set +e
+  env -u FAKEROOTKEY -u LD_PRELOAD \
+    ubuntu-image snap -v \
+    --assertion "${model_account_key}" \
+    --validation=ignore \
+    --output-dir "${BUILD_DIR}" \
+    --image-size "${image_size}" \
+    "${snap_args[@]}" \
+    "${model_assert}" 2>&1 | tee "${ui_log}"
+  ui_status=${PIPESTATUS[0]}
+  set -e
+  if (( ui_status == 0 )); then
+    break
+  fi
+  if (( attempt >= max_attempts )) || ! grep -qiE \
+      'cannot fetch|connection reset|502|503|service unavailable|timed out|temporary failure' \
+      "${ui_log}"; then
+    echo "ERROR: ubuntu-image failed (full log: ${ui_log})" >&2
+    exit 1
+  fi
+  attempt=$(( attempt + 1 ))
+  echo "ubuntu-image hit a transient store error; retrying (${attempt}/${max_attempts})..." >&2
+  sleep $(( attempt * 10 ))
+done
+
+# A local --snap input must stay UNASSERTED. ubuntu-image derives store
+# side info for every local snap by matching its sha3-384 digest against
+# store revisions (snapd image.deriveInfoForLocalSnaps ->
+# seedwriter.DeriveSideInfo; only a NotFound lookup is tolerated), so the
+# moment somebody uploads a byte-identical artifact to the store the seed
+# silently carries that revision's snap-declaration and snapd starts
+# applying DECLARATION POLICY at first boot. A plug the store declaration
+# does not grant -- accountsservice's polkit plug is denial-by-default --
+# fails the seed change, and snapd.seeded never fires, so the image hangs
+# before multi-user and never boots. Nothing in this repo changed when
+# that happened: the switch is a store upload.
+#
+# seed.manifest records the seeded revision per snap: an asserted snap
+# shows the store revision, an unasserted (local) one shows x<N>. That is
+# the tell. Marking the store name private does NOT help: signed
+# assertions are served by digest to anonymous clients regardless of snap
+# privacy (verified 2026-12-01). So repair the seed: rewrite the affected
+# snaps' options.yaml entries back to "unasserted, <file>", which is
+# exactly the shape a build had before the upload, and snapd skips
+# declaration policy for them. The declaration/revision assertions are
+# deliberately LEFT in assertions/extra-snaps: deleting them makes the
+# seed fail to load in the initramfs (emergency boot, verified).
+# --allow-store-asserted-snaps keeps them asserted instead (boot at your
+# own risk).
+local_snap_names=()
+local_snap_files=()
+for f in "${BUILD_DIR}/custom-core.snap" "${BUILD_DIR}/gadget.snap" \
+         "${snapd_snap}" "${extra_snaps[@]:-}"; do
+    [[ -n ${f} ]] || continue
+    f="${f##*=}"                 # tolerate ubuntu-image's name=path form
+    base="${f##*/}"
+    name="${base%.snap}"
+    name="${name%%_*}"           # hand-built copies carry _<version>
+    local_snap_names+=("${name}")
+    local_snap_files+=("${base}")
+done
+asserted_names=()
+asserted_display=()
+if [[ -f ${BUILD_DIR}/seed.manifest ]]; then
+    while read -r seeded_name seeded_rev; do
+        [[ ${seeded_rev} == x* ]] && continue
+        for i in "${!local_snap_names[@]}"; do
+            if [[ ${seeded_name} == "${local_snap_names[i]}" ]]; then
+                asserted_names+=("${seeded_name}")
+                asserted_display+=("${seeded_name} (store revision ${seeded_rev})")
+            fi
+        done
+    done < "${BUILD_DIR}/seed.manifest"
+fi
+if (( ${#asserted_names[@]} > 0 )); then
+    if [[ ${allow_store_asserted_snaps} == 1 ]]; then
+        echo "WARNING: keeping store assertions for local snaps:" >&2
+        printf '  %s\n' "${asserted_display[@]}" >&2
+        echo "WARNING: snapd applies those declarations' policy at first boot." >&2
+    else
+        echo "NOTE: local --snap inputs were matched to store revisions:"
+        printf '  %s\n' "${asserted_display[@]}"
+        echo "NOTE: rewriting the seed to keep them unasserted (store state"
+        echo "      changes must not decide whether this image boots)."
+        repair_args=()
+        for i in "${!local_snap_names[@]}"; do
+            for name in "${asserted_names[@]}"; do
+                if [[ ${local_snap_names[i]} == "${name}" ]]; then
+                    repair_args+=("${name}=${local_snap_files[i]}")
+                fi
+            done
+        done
+        if ! python3 "$(dirname "$0")/tools/unassert-store-snaps.py" \
+                "${BUILD_DIR}/pc.img" "${repair_args[@]}"; then
+            {
+                echo "ERROR: could not keep local snaps unasserted in the seed."
+                echo "The image would hang in snapd.seeded at first boot (see"
+                echo "20261201-store-assertions-deny-polkit-wedge-seeding.md)."
+                echo "Inspect the seed, or --allow-store-asserted-snaps to"
+                echo "build anyway."
+            } >&2
+            exit 1
+        fi
+    fi
+fi
 
 # No seed ISO either way: with --user the account is pre-provisioned in
 # the image itself (the extrausers seeding above -- there is no

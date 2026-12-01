@@ -148,6 +148,27 @@ device already exists").
   `ubuntu-image` silently ignores the local one and fetches the
   store's gadget instead, which can drag in an unexpected base.
   Keep local gadget snap names matching the model.
+- The store API is occasionally flaky (api.snapcraft.io answering with
+  connection resets). `pkgproxy` fronts it via `SNAPPY_FORCE_API_URL`
+  (exported globally in `/etc/environment` by `pkgproxyctl setup`) and
+  caches both snaps and assertions, but it does not retry: an upstream
+  reset becomes `502 cannot fetch from upstream` and ubuntu-image aborts
+  during `prepare_image`. build.sh keeps the proxy (the cache is what
+  makes repeated builds cheap) and retries ubuntu-image a few times on
+  those transient errors, teeing the full output to
+  `build/ubuntu-image.log`.
+- A local `--snap` input can silently become a STORE-asserted snap:
+  ubuntu-image looks the file up in the store by its sha3-384 digest
+  (`snapd image.deriveInfoForLocalSnaps`), and if a byte-identical
+  revision has been uploaded, the seed carries that revision's
+  snap-declaration and snapd applies its declaration policy at first
+  boot. That can fail seeding and leave the image unable to boot;
+  making the store name private does NOT prevent it (assertions are
+  served to anonymous clients by digest). `build.sh` now detects this
+  via `build/seed.manifest` and rewrites the affected `options.yaml`
+  entries back to `unasserted:` after ubuntu-image
+  (`tools/unassert-store-snaps.py`); see
+  `20261201-store-assertions-deny-polkit-wedge-seeding.md`.
 - Snapcraft: with `base: core24` set in `snap/snapcraft.yaml`,
   Snapcraft 9 rejects also having `build-base: core24` present —
   omit `build-base` in that case.
