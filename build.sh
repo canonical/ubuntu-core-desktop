@@ -519,6 +519,12 @@ connections.extend([
     (f"{session}:dot-local-share-gvfs-metadata", "snapd:personal-files"),
     (f"{session}:shell-session-locale-files", "snapd:personal-files"),
     (f"{session}:shell-startup-files", "snapd:personal-files"),
+    # IBus session integration: the confined daemon's flat address file and
+    # private socket live under the real home (ibus-address/ibus-cache plugs
+    # on gnome-shell); GTK's IBus module comes from the gnome-46 provider.
+    (f"{session}:ibus-address", "snapd:personal-files"),
+    (f"{session}:ibus-cache", "snapd:personal-files"),
+    (f"{session}:gnome-46-2404", "gnome-46-2404:gnome-46-2404"),
 ])
 
 if nm_by_name == "1":
