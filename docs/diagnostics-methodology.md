@@ -278,6 +278,36 @@ data.tar.*`) and transfer only the specific file(s) needed.
   the system journal filter instead, e.g.:
   `journalctl _SYSTEMD_USER_UNIT=snap.<snap>.<unit>.service`.
 
+## Reading a hung VM's journal and snapd state from the disk image
+
+When an image hangs before any login is possible (e.g. stuck in
+`snapd.seeded.service`), the guest's own logs can be read straight out
+of `build/pc.img` with no root, no login and without touching the
+running VM:
+
+- `fdisk -l pc.img` lists the partitions; the last one is
+  `ubuntu-data` (give or take the small `ubuntu-boot`/`ubuntu-save`
+  ones — identify it by size/label).
+- Extract it with `dd if=pc.img of=data.img bs=1M
+  iflag=skip_bytes,count_bytes skip=<start-byte> count=<size-byte>
+  conv=sparse` (sparse: a 13G partition with a few GB used copies in
+  seconds).
+- On Ubuntu Core `/var` lives under `/system-data/`, so:
+  `debugfs -R "rdump /system-data/var/log/journal <dir>"
+  data.img` then `journalctl -D <dir>`; and
+  `debugfs -R "dump /system-data/var/lib/snapd/state.json <file>"
+  data.img` for snapd's change/task statuses (the journal only shows
+  the top-level task failure; state.json shows which task is in
+  `Wait`/`Error`).
+- `debugfs` is read-only unless `-w` is given, so this is safe against
+  a VM that is still running (journal writes are append-only).
+- The seed partition is vfat labelled `ubuntu-seed`: mount-free
+  listing with `mdir -i seed.img -/ ::/` and extraction with `mcopy`.
+  `systems/<date>/assertions/{snaps,extra-snaps}` shows exactly which
+  seed snaps carry STORE assertions (the rest are unasserted), which
+  is the fastest way to tell whether a local `--snap` input is being
+  treated as a store snap.
+
 ## Process-name matching gotchas (pgrep/pkill)
 
 - `pgrep -x <name>` cannot match comm names longer than 15 chars
