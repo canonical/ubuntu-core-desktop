@@ -1650,7 +1650,7 @@ case "${BUILD_DIR}" in
 esac
 
 rm -rf "${BUILD_DIR}/squashfs-root" "${BUILD_DIR}/gadget.snap"
-unsquashfs -d "${BUILD_DIR}/squashfs-root" "${gadget_snap}"
+unsquashfs -no-progress -d "${BUILD_DIR}/squashfs-root" "${gadget_snap}"
 printf '%s\n' "${cmdline_extra}" \
   | tee "${BUILD_DIR}/squashfs-root/cmdline.extra" > /dev/null
 # Model base is core26-desktop (built from core-base-desktop), so the
@@ -1665,10 +1665,10 @@ if [[ ${desktop} == gnome ]]; then
     require_provider_snaps
 fi
 "${desktop}_gadget_connections" "${BUILD_DIR}/squashfs-root/meta/gadget.yaml"
-mksquashfs "${BUILD_DIR}/squashfs-root" "${BUILD_DIR}/gadget.snap" -noappend -comp zstd -Xcompression-level 1
+mksquashfs "${BUILD_DIR}/squashfs-root" "${BUILD_DIR}/gadget.snap" -no-progress -noappend -comp zstd -Xcompression-level 1
 
 rm -rf "${BUILD_DIR}/squashfs-root" "${BUILD_DIR}/custom-core.snap"
-unsquashfs -d "${BUILD_DIR}/squashfs-root" "${base_snap}"
+unsquashfs -no-progress -d "${BUILD_DIR}/squashfs-root" "${base_snap}"
 if [[ ${desktop} == gnome ]]; then
     assert_single_a11y_bus_provider "${BUILD_DIR}/squashfs-root"
 fi
@@ -2136,7 +2136,7 @@ EOF
   fi
 fi
 
-mksquashfs "${BUILD_DIR}/squashfs-root" "${BUILD_DIR}/custom-core.snap" -noappend -comp zstd -Xcompression-level 1
+mksquashfs "${BUILD_DIR}/squashfs-root" "${BUILD_DIR}/custom-core.snap" -no-progress -noappend -comp zstd -Xcompression-level 1
 rm -rf "${BUILD_DIR}/squashfs-root"
 
 if [[ ${model_json} == *.model ]]; then
