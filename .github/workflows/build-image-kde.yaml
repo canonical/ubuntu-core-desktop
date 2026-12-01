@@ -5,10 +5,13 @@ on:
     branches:
       - desktop/26
   workflow_dispatch:
-  # The daily build is dispatched from main by
-  # .github/workflows/daily-image-dispatch.yaml. A `schedule:` here can
-  # never fire: GitHub only evaluates schedules from the default branch,
-  # which is main (and main has no copy of this file at all).
+  # Nightly rolling image. Schedules are only evaluated from the
+  # repository's default branch, so this cron fires only while
+  # desktop/26 is the default. It is declared here rather than
+  # delegated to a default-branch-only shim, because such a shim stops
+  # the nightly build the moment the default branch changes.
+  schedule:
+    - cron: "0 6 * * *"
 
 permissions:
   contents: write
