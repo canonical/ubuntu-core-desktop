@@ -95,6 +95,13 @@ Optional:
   --snapd-snap <path>         snapd snap, included in the image
                               unmodified (default:
                               <snaps-dir>/snapd.snap).
+  --network-manager-snap <path>
+                              Use this network-manager snap instead of the
+                              store one (a locally built snap, for testing a
+                              change before it is released). The gadget then
+                              connects it by snap name. Defaults to
+                              <snaps-dir>/network-manager.snap when that
+                              exists.
   --snap <path>               Extra snap to include in the image
                               unmodified. Repeatable, e.g.:
                                 --snap ubuntu-desktop-session.snap \
@@ -257,15 +264,19 @@ hash_password() {
 # store-ID references for asserted system providers.
 gnome_gadget_connections() {
     local gadget_yaml="$1"
+    local nm_by_name="${2:-0}"
     local sid=LVkazk0JLrL0ivuHRlv3wp3bK1nAgwtN
     if ! grep -q '^connections:' "${gadget_yaml}"; then
         printf '\nconnections:\n' >> "${gadget_yaml}"
     fi
-    python3 - "${gadget_yaml}" "${sid}" <<'PYEOF'
+    python3 - "${gadget_yaml}" "${sid}" "${nm_by_name}" <<'PYEOF'
 import sys
 
-path, sid = sys.argv[1], sys.argv[2]
+path, sid, nm_by_name = sys.argv[1], sys.argv[2], sys.argv[3]
 session = "ubuntu-desktop-session"
+# A locally built network-manager snap is unasserted, so the store ID
+# cannot resolve: connect it by snap name instead.
+nm = "network-manager" if nm_by_name == "1" else "RmBXKl6HO6YOC2DE4G2q1JzWImC04EUy"
 with open(path, "r", encoding="utf-8") as f:
     lines = f.readlines()
 
@@ -286,7 +297,16 @@ connections.append((f"{session}:user-dirs-defaults", "system:system-files"))
 connections.append((f"{session}:gnome-content-launch", "system:system-files"))
 connections.append((f"{session}:gdm-session-control", "system:gdm-session-control"))
 connections.extend([
-    (f"{session}:network-manager", "RmBXKl6HO6YOC2DE4G2q1JzWImC04EUy:service"),
+    (f"{session}:network-manager", f"{nm}:service"),
+    # VPN credential directory (gnome-control-center -> NetworkManager):
+    # the session snap exports $SNAP_COMMON/vpn-creds through its
+    # vpn-creds content slot and the network-manager snap's existing
+    # vpn-creds plug consumes it. libnm writes the certificates
+    # extracted from an imported .ovpn to NM_CERT_PATH, which the
+    # Settings launcher points into that directory, and NetworkManager
+    # reads them from the provider's path (the content interface adds
+    # the read rule for it).
+    (f"{nm}:vpn-creds", f"{session}:vpn-creds"),
     (f"{session}:bluez", "JmzJi9kQvHUWddZ32PDJpBRXUpGRxvNS:service"),
     # UDisks2/UPower moved out of the core base into their own provider
     # snaps (Stage 3B); the session monitor is a client of the provider's
@@ -577,13 +597,15 @@ assert_single_a11y_bus_provider() {
 
 kde_gadget_connections() {
     local gadget_yaml="$1"
+    local nm_by_name="${2:-0}"
     if ! grep -q '^connections:' "${gadget_yaml}"; then
         printf '\nconnections:\n' >> "${gadget_yaml}"
     fi
-    python3 - "${gadget_yaml}" <<'PYEOF'
+    python3 - "${gadget_yaml}" "${nm_by_name}" <<'PYEOF'
 import sys
-path = sys.argv[1]
+path, nm_by_name = sys.argv[1], sys.argv[2]
 session = "plasma-desktop-session"
+nm = "network-manager" if nm_by_name == "1" else "RmBXKl6HO6YOC2DE4G2q1JzWImC04EUy"
 with open(path, "r", encoding="utf-8") as f:
     lines = f.readlines()
 
@@ -601,7 +623,7 @@ simple_plugs = [
 connections = [(f"{session}:{plug}", f"system:{plug}") for plug in simple_plugs]
 connections.extend([
     (f"{session}:avahi-control", "dVK2PZeOLKA7vf1WPCap9F8luxTk9Oll:avahi-control"),
-    (f"{session}:network-manager", "RmBXKl6HO6YOC2DE4G2q1JzWImC04EUy:service"),
+    (f"{session}:network-manager", f"{nm}:service"),
     (f"{session}:bluez", "JmzJi9kQvHUWddZ32PDJpBRXUpGRxvNS:service"),
     (f"{session}:shell-config-files", "system:system-files"),
     (f"{session}:cups-control", "m1eQacDdXCthEwWQrESei3Zao3d5gfJF:cups-control"),
@@ -1329,6 +1351,7 @@ model_json=""
 base_snap=""
 gadget_snap=""
 snapd_snap=""
+network_manager_snap=""
 extra_snaps=()
 desktop=""
 arch=""
@@ -1362,6 +1385,7 @@ while [[ $# -gt 0 ]]; do
         --base-snap) base_snap="$2"; shift 2 ;;
         --gadget-snap) gadget_snap="$2"; shift 2 ;;
         --snapd-snap) snapd_snap="$2"; shift 2 ;;
+        --network-manager-snap) network_manager_snap="$2"; shift 2 ;;
         --kde-session-snap) kde_session_snap="$2"; shift 2 ;;
         --kde-plasma-snap) kde_plasma_snap="$2"; shift 2 ;;
         --build-dir) build_dir="$2"; shift 2 ;;
@@ -1522,6 +1546,34 @@ if [[ ${build_snaps} == 1 ]]; then
     esac
 fi
 
+# network-manager is a store snap in the model, not a component this repo
+# downloads, but a locally built one can stand in for it: pass it with
+# --network-manager-snap, or leave <snaps-dir>/network-manager.snap from a
+# local build. It is then unasserted, so the gadget has to connect it by
+# snap name rather than by store ID (see *_gadget_connections).
+if [[ -z ${network_manager_snap} && -f ${snaps_dir}/network-manager.snap ]]; then
+    network_manager_snap="${snaps_dir}/network-manager.snap"
+fi
+nm_by_name=0
+if [[ -n ${network_manager_snap} ]]; then
+    if [[ ! -f ${network_manager_snap} ]]; then
+        echo "File not found: ${network_manager_snap}" >&2
+        exit 1
+    fi
+    nm_by_name=1
+fi
+for f in "${extra_snaps[@]:-}"; do
+    name="$(basename "${f}" .snap)"
+    name="${name%%_*}"
+    [[ ${name} == network-manager ]] && nm_by_name=1
+done
+if [[ ${nm_by_name} == 1 && -z ${network_manager_snap} ]]; then
+    # --snap already carries it; nothing to add, only the gadget differs.
+    :
+elif [[ -n ${network_manager_snap} ]]; then
+    extra_snaps+=("${network_manager_snap}")
+fi
+
 if [[ ${autologin} == 1 && -z ${user} ]]; then
     echo "--autologin requires --user <name> to be set." >&2
     exit 1
@@ -1664,7 +1716,7 @@ sed -i 's/listen-address: 127.0.0.1/listen-address: 0.0.0.0/' "${BUILD_DIR}/squa
 if [[ ${desktop} == gnome ]]; then
     require_provider_snaps
 fi
-"${desktop}_gadget_connections" "${BUILD_DIR}/squashfs-root/meta/gadget.yaml"
+"${desktop}_gadget_connections" "${BUILD_DIR}/squashfs-root/meta/gadget.yaml" "${nm_by_name}"
 mksquashfs "${BUILD_DIR}/squashfs-root" "${BUILD_DIR}/gadget.snap" -no-progress -noappend -comp zstd -Xcompression-level 1
 
 rm -rf "${BUILD_DIR}/squashfs-root" "${BUILD_DIR}/custom-core.snap"
