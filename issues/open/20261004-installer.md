@@ -138,12 +138,18 @@ installs the minimal seed-only image produced by `build.sh --minimal
   during the medium integrity check.
 
 Remaining before this is a product installer:
-- reboot UX: after the install the firmware may boot the USB stick
-  again. The TUI's "Reboot Now" does not remove/eject the medium, and
-  using QMP medium removal + in-place reboot hung in OVMF/GRUB on the
-  last run (the same disk boots in a fresh VM). Needs a real-hardware
-  test and probably an "remove the installation medium" instruction or
-  a one-shot `efibootmgr -n` boot of the installed disk.
+- reboot UX: casper already handles this -- "Reboot Now" prints
+  "Please remove the installation medium, then press ENTER" and waits
+  for the medium to go before rebooting. Verified clean end to end
+  (remove at the prompt, ENTER, the installed disk boots and seeds).
+  Two related upstream bugs apply: LP #2169202 (casper-stop's shutdown
+  cache warming is a no-op and misses the late-shutdown files, so
+  removing the medium can still produce I/O errors in late hooks) and
+  LP #2169209 (the desktop live session waits 90s for
+  session-1.scope). Removing the medium BEFORE the prompt wedges the
+  shutdown (observed) -- that is the same casper fragility, not an
+  installer bug. Needs a real-hardware run, and the casper fix carried
+  into the live-server environment the ISO is built from.
 - the first-boot user wizard is still a separate step (the tested image
   has no baked-in user, so the serial console ends at the login prompt;
   the desktop session requires the wizard).

@@ -103,11 +103,13 @@ blocks auto-refresh instead (worse trade) — don't reach for it as a fix.
 - Installing a minimal image with the ISO installer (2026-12-07: 2.45G
   written for a 4.9G image) and rebooting once is verified end to end:
   first boot created boot 750M / save 32M / data 58.35G (ext4 resized
-  too) and seeded in the SAME boot. Test gotcha: rebooting the
-  installer VM in place after `blockdev-remove-medium` hung in
-  OVMF/GRUB with a blank screen; the same installed disk booted fine in
-  a fresh QEMU, so validate first boot that way rather than debugging
-  an "install failure" that is the harness's boot-order state.
+  too) and seeded in the SAME boot. On reboot the installer does NOT
+  reset directly: casper prints "Please remove the installation medium,
+  then press ENTER" -- remove the medium FIRST, then press ENTER, or
+  the shutdown wedges (the live session still has /cdrom and its
+  squashfs loops, and casper-stop reads from the medium at shutdown;
+  see LP #2169202 and LP #2169209). A wedge there says nothing about
+  the installed disk: it boots fine in a fresh QEMU.
 - FDE (`storage-safety: prefer-encrypted`): without a TPM the build
   falls back to the unencrypted flow and boots fine. With swtpm in
   QEMU, the boot died silently after TPM measurement (systemd-stub used
