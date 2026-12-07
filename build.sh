@@ -1231,18 +1231,20 @@ EOF
   fi
 
   # authhelper.cpp's createuser() also pipes "username:password\n" into
-  # plain `chpasswd` to set the new account's password. Unlike usermod,
-  # our chpasswd extrausers patch (ucd-ppa 1017, see
+  # plain `chpasswd` to set the new account's password. Unlike the
+  # daemon's `chpasswd -e` call, this one has no -e flag, so chpasswd
+  # takes its PAM path. Our chpasswd extrausers patch (ucd-ppa 1017, see
   # core-base-desktop/patches/ucd-ppa/shadow/1017_extrausers_chpasswd.patch)
-  # only falls back to /var/lib/extrausers when *locking* /etc/passwd
-  # fails -- it never checks whether the named user actually exists
-  # there, unlike usermod/passwd's more complete 1010 patch. Since
-  # /etc/passwd always exists and is lockable on this image, chpasswd's
-  # fallback never triggers for an extrausers-only account: it silently
-  # "succeeds" against /etc/passwd/shadow (where the user doesn't
-  # exist), leaving the extrausers shadow entry exactly as useradd left
-  # it (locked, no usable password) -- this was the actual root cause of
-  # the "account exists but any password is 'Login incorrect'" bug.
+  # only touches open_files(), which is used only when PAM is disabled
+  # (-e/-m/-c/-P), so it cannot make this call write
+  # /var/lib/extrausers. The PAM path did not update the extrausers
+  # shadow entry (pam_extrausers logs an unrecognized-ENCRYPT_METHOD
+  # error for YESCRYPT, see docs/kde-internals.md), leaving it exactly
+  # as useradd left it (locked, no usable password) -- this was the
+  # actual root cause of the "account exists but any password is 'Login
+  # incorrect'" bug. (An earlier comment claimed /etc/passwd was
+  # "lockable" here; it is read-only on the image, like the rest of /etc
+  # except the explicit writable binds.)
   # Work around it by re-implementing chpasswd's job on top of usermod
   # (which IS correctly extrausers-aware): read "user:password" lines
   # from stdin, hash each password ourselves, and apply it with
@@ -1752,11 +1754,11 @@ polkit_socket_wants="${BUILD_DIR}/squashfs-root/usr/share/factory/writable/syste
 mkdir -p "${polkit_socket_wants}"
 ln -sfn /usr/lib/systemd/system/polkit-agent-helper.socket \
   "${polkit_socket_wants}/polkit-agent-helper.socket"
-# /etc and /root are entirely writable-paths, seeded at first boot from
-# usr/share/factory/writable/system-data/{etc,root} (see the gdm3/sudoers
-# handling below) -- so the squashfs's own /etc/ssh and /root/.ssh are
-# shadowed at runtime and never take effect unless we also write into the
-# factory copies used to seed them.
+# /etc/ssh and /root are writable-paths, seeded at first boot from
+# usr/share/factory/writable/system-data/{etc/ssh,root} (see the
+# gdm3/sudoers handling below) -- so the squashfs's own /etc/ssh and
+# /root/.ssh are shadowed at runtime and never take effect unless we
+# also write into the factory copies used to seed them.
 for etc_ssh_dir in \
   "${BUILD_DIR}/squashfs-root/etc/ssh" \
   "${BUILD_DIR}/squashfs-root/usr/share/factory/writable/system-data/etc/ssh"
@@ -1916,10 +1918,11 @@ else
     "${BUILD_DIR}/squashfs-root/usr/share/wayland-sessions/ubuntu.desktop" \
     "${BUILD_DIR}/squashfs-root/usr/share/factory/writable/system-data/usr/share/wayland-sessions/ubuntu.desktop"
 fi
-# /etc is entirely a writable-path, seeded at first boot from
-# usr/share/factory/writable/system-data/etc, so the squashfs's own
-# /etc/sudoers.d is shadowed at runtime. Write to both, like the gdm3
-# custom.conf above, and use the 0440 mode sudoers requires.
+# /etc/sudoers.d is a writable-path, seeded at first boot from
+# usr/share/factory/writable/system-data/etc/sudoers.d, so the
+# squashfs's own /etc/sudoers.d is shadowed at runtime. Write to both,
+# like the gdm3 custom.conf above, and use the 0440 mode sudoers
+# requires.
 # Username-dependent tree edits start below (sudoers.d entry, then the
 # extrausers seeding). Before any of them is written, reject --user
 # values that collide with what the image already contains: names of

@@ -44,9 +44,11 @@ Why the binaries exist: the archive `chpasswd` has no extrausers
 support, and the local 1017 patch only switches to
 `/var/lib/extrausers` when locking `/etc/passwd` fails. Inside the
 strict snap that happens to be true because `/etc` is the read-only
-base, so the patched binary is what makes SetPassword work. That is
-also why the same patch does nothing on a normal writable `/etc`; see
-`20260916-adduser-chpasswd-extrausers-fixes-verified-chpasswd-e-bug.md`.
+base, so the patched binary is what makes `chpasswd -e` work. The host
+image's `/etc/passwd` is also read-only, but the KDE authhelper calls
+plain `chpasswd` (no `-e`), which takes the PAM path; 1017 only
+patches the non-PAM `open_files()` path, so it never applies there.
+See `20260916-adduser-chpasswd-extrausers-fixes-verified-chpasswd-e-bug.md`.
 
 Two more reasons to stop vendoring it:
 
@@ -79,10 +81,11 @@ dependency, and update the README/snapcraft text.
 
 Why this works: the archive `usermod` carries the 1010 extrausers
 patch. Inside the snap, `/etc/passwd` is read-only, so `open_files()`
-switches to the extrausers db on the lock failure; on a writable host,
-`usr_update()` retries against extrausers when the user is not found
-in `/etc/passwd`. `usermod -p` also updates `sp_lstchg`, matching
-`chpasswd -e`. The fork's `accountsservice` interface already grants
+switches to the extrausers db on the lock failure. If a caller reaches
+usermod where `/etc/passwd` is lockable, `usr_update()` retries against
+extrausers when the user is not found there. `usermod -p` also updates
+`sp_lstchg`, matching `chpasswd -e`. The fork's `accountsservice`
+interface already grants
 `/{,usr/}sbin/user{del,mod} ixr` and `/var/lib/extrausers/** rwkl`, so
 no policy change is needed. This is the same mechanism the KDE
 plasma-setup shim already uses (`20261013-kde-use-plasma-setup.md`).
@@ -149,7 +152,8 @@ Either path must be verified end-to-end, not by a synthetic caller:
 Chosen: the safe source-build route. `usermod -p` was rejected for the
 CVE-2012-6655 reason above; the hash stays on stdin.
 
-accountsservice-snap changes (commit bbb8528, build-verified):
+accountsservice-snap changes (commit d28ce38, rebased from bbb8528;
+build-verified):
 
 - `chpasswd/chpasswd.real` and `chpasswd/chpasswd.real-arm64` are
   deleted, along with the per-arch md5 selection and smoke test.
