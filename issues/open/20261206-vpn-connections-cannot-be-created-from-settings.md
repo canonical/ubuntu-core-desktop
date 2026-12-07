@@ -478,11 +478,15 @@ to 0700 and the connection still comes up.
   `test_relative_files_import` covers both states; `make check` passes
   and the test fails with the helper stubbed out. The patch applies to
   a pristine 1.12.5 tarball.
-- Gate 4: the `nm-openvpn-client` part now builds from the Ubuntu
-  source (1.12.5-1) with `autoreconf`, `--with-gtk4`, and the patch
-  from `patches/network-manager-openvpn-copy-referenced-files.patch`.
-  First attempt failed at the final `test -f` of the GTK4 editor: the
-  GTK4 editor is opt-in (`--with-gtk4`).
+- Gate 4: the `nm-openvpn-client` part now builds from the distribution
+  source with `autoreconf`, `--with-gtk4`, and the patch from
+  `patches/network-manager-openvpn-copy-referenced-files.patch`. The
+  source is fetched with `apt-get source` from the archive the build
+  environment uses, so there is no version pin to break on an SRU (apt
+  gets a private copy of the sources with deb-src added, because the
+  build environment is shared with the other parts and has only binary
+  indexes). First attempt failed at the final `test -f` of the GTK4
+  editor: the GTK4 editor is opt-in (`--with-gtk4`).
 - Gate 5 decision: the manual form is covered, by copying on save in
   the editor (same helper), rather than deferring it. The editor's copy
   is content-addressed (`<stem>-<sha256[0:8]><ext>`): Settings calls
