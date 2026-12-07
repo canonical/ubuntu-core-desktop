@@ -212,6 +212,22 @@ Optional:
                               otherwise decide whether the image boots.
                               See
                               20261201-store-assertions-deny-polkit-wedge-seeding.md.
+  --bmap                      Also write pc.img.bmap (bmaptool block map)
+                              next to pc.img. bmaptool/bmap installers
+                              then transfer only the allocated extents
+                              instead of the full apparent size (e.g.
+                              ~2.3G of a 4.9G minimal image). Needs
+                              bmaptool on the build host.
+  --seed-size <size>          Override the gadget's ubuntu-seed declaration
+                              for this build (e.g. 4000M). ubuntu-seed is
+                              the only build-time partition besides BIOS
+                              Boot, so its declaration sets the minimum
+                              image size; snapd validates the installed
+                              partition against it, so it must hold the
+                              seed content plus room for a new recovery
+                              system (a remodel/essential refresh writes
+                              one). Use this to measure that floor; the
+                              shipped value belongs in the gadget repo.
   --minimal                   After ubuntu-image, truncate pc.img to its
                               minimal size: only the leading partitions
                               written at build time are kept (BIOS Boot +
@@ -1382,7 +1398,9 @@ kde_session_snap=""
 kde_plasma_snap=""
 build_dir="build"
 image_size="20G"
+seed_size=""
 minimal=0
+bmap=0
 snaps_dir="snaps"
 build_snaps=1
 no_pkgproxy=0
@@ -1413,10 +1431,12 @@ while [[ $# -gt 0 ]]; do
         --kde-plasma-snap) kde_plasma_snap="$2"; shift 2 ;;
         --build-dir) build_dir="$2"; shift 2 ;;
         --image-size) image_size="$2"; shift 2 ;;
+        --seed-size) seed_size="$2"; shift 2 ;;
         --snaps-dir) snaps_dir="$2"; shift 2 ;;
         --no-build-snaps) build_snaps=0; shift ;;
         --no-pkgproxy) no_pkgproxy=1; shift ;;
         --minimal) minimal=1; shift ;;
+        --bmap) bmap=1; shift ;;
         --allow-store-asserted-snaps) allow_store_asserted_snaps=1; shift ;;
         --snap) extra_snaps+=("$2"); shift 2 ;;
         *)
@@ -1464,6 +1484,10 @@ esac
 # instead of deep inside the build.
 if ! [[ ${image_size} =~ ^[0-9]+([KMGTP]|KiB|MiB|GiB|TiB|PiB)?$ ]]; then
     echo "Invalid --image-size '${image_size}' (expected e.g. 20G, 8G, 512M)." >&2
+    exit 1
+fi
+if [[ -n ${seed_size} ]] && ! [[ ${seed_size} =~ ^[0-9]+([KMGTP]|KiB|MiB|GiB|TiB|PiB)?$ ]]; then
+    echo "Invalid --seed-size '${seed_size}' (expected e.g. 5000M, 4G)." >&2
     exit 1
 fi
 TARGET_TRIPLET="$(env -u DEB_HOST_MULTIARCH dpkg-architecture -a "${arch}" -qDEB_HOST_MULTIARCH)"
@@ -1735,6 +1759,36 @@ sed -i \
   -e 's/^base: core24-desktop$/base: core26-desktop/' \
   "${BUILD_DIR}/squashfs-root/meta/snap.yaml"
 sed -i 's/listen-address: 127.0.0.1/listen-address: 0.0.0.0/' "${BUILD_DIR}/squashfs-root/meta/gadget.yaml"
+
+# --seed-size overrides the gadget's ubuntu-seed declaration. That
+# declaration is the authority snapd validates the installed partition
+# against, and ubuntu-seed is the only build-time partition besides BIOS
+# Boot, so it also sets the minimum image size. Patch the text (not via
+# a YAML round-trip) so the rationale comments in the gadget survive.
+if [[ -n ${seed_size} ]]; then
+    python3 - "${BUILD_DIR}/squashfs-root/meta/gadget.yaml" "${seed_size}" <<'PYEOF'
+import re
+import sys
+
+path, size = sys.argv[1], sys.argv[2]
+lines = open(path).read().splitlines(keepends=True)
+try:
+    start = next(i for i, line in enumerate(lines)
+                 if line.strip() == "- name: ubuntu-seed")
+except StopIteration:
+    sys.exit("build.sh: --seed-size: no ubuntu-seed structure in %s" % path)
+for i in range(start + 1, len(lines)):
+    match = re.match(r"^(\s*)size:\s*\S+", lines[i])
+    if match:
+        lines[i] = "%ssize: %s\n" % (match.group(1), size)
+        break
+else:
+    sys.exit("build.sh: --seed-size: no size: line after ubuntu-seed in %s"
+             % path)
+open(path, "w").writelines(lines)
+PYEOF
+    echo "Overriding the gadget's ubuntu-seed declaration: ${seed_size}"
+fi
 
 if [[ ${desktop} == gnome ]]; then
     require_provider_snaps
@@ -2394,6 +2448,8 @@ fi
 # to attach a seed ISO.
 touch "${BUILD_DIR}/pc.img.nouser"
 
+img="${BUILD_DIR}/pc.img"
+
 if [[ ${minimal} == 1 ]]; then
     # Post-build truncate (GPT, 512B logical sectors -- both gadget
     # variants): keep the leading partitions ubuntu-image actually
@@ -2403,7 +2459,6 @@ if [[ ${minimal} == 1 ]]; then
     # is never written content-wise, so this loses no data: allocated
     # size is unchanged; only the apparent size shrinks. snapd creates
     # ubuntu-boot/save/data on first boot from the gadget layout.
-    img="${BUILD_DIR}/pc.img"
     last_end="$(sgdisk -p "${img}" | awk '/^ +[0-9]+/ {end=$3} END {print end}')"
     new_size=$(( (last_end + 1 + 2048) * 512 ))
     cur_size="$(stat -c %s "${img}")"
@@ -2418,6 +2473,43 @@ if [[ ${minimal} == 1 ]]; then
         echo "Minimal pc.img: truncated $(numfmt --to=iec "${cur_size}") -> $(numfmt --to=iec "${new_size}")"
         echo "(BIOS Boot + ubuntu-seed only; ubuntu-boot/save/data are created on first boot from the gadget layout)"
     fi
+fi
+
+# Report the seed sizing. ubuntu-seed is the only build-time partition
+# besides BIOS Boot, so its declaration sets the minimum image size, and
+# it can never grow on the target (device initialisation extends only
+# ubuntu-data). snapd validates the installed partition against the
+# declaration and writes new recovery systems into it on remodel/refresh,
+# so it must hold the current seed plus room for another one. The
+# image's allocated size is the best available proxy for one seed's
+# content (the seed payload is nearly all of it); warn when there is not
+# even room for a full duplicate.
+if seed_sectors="$(sgdisk -p "${img}" | awk '$NF == "ubuntu-seed" { print $3 - $2 + 1 }')" \
+   && [[ -n ${seed_sectors} ]]; then
+    seed_bytes=$(( seed_sectors * 512 ))
+    content_bytes="$(du -B1 "${img}" | cut -f1)"
+    echo "ubuntu-seed: $(numfmt --to=iec "${seed_bytes}") declared; image allocated $(numfmt --to=iec "${content_bytes}") (most of it the seed payload)"
+    if (( seed_bytes < content_bytes * 2 )); then
+        echo "NOTE: less than two seeds of headroom. A remodel that"
+        echo "      duplicates the seed will not fit (a new recovery"
+        echo "      system that shares snap blobs needs less). Measure a"
+        echo "      smaller declaration with --seed-size before shipping"
+        echo "      it in the gadget."
+    fi
+fi
+
+if (( bmap == 1 )); then
+    if ! command -v bmaptool > /dev/null; then
+        echo "ERROR: --bmap needs bmaptool (package bmap-tools)." >&2
+        exit 1
+    fi
+    bmaptool create -o "${BUILD_DIR}/pc.img.bmap" "${img}"
+    mapped_blocks="$(grep -oE '<MappedBlocksCount>[ ]*[0-9]+' "${BUILD_DIR}/pc.img.bmap" | grep -oE '[0-9]+')"
+    block_size="$(grep -oE '<BlockSize>[ ]*[0-9]+' "${BUILD_DIR}/pc.img.bmap" | grep -oE '[0-9]+')"
+    mapped_bytes=$(( mapped_blocks * block_size ))
+    apparent_bytes="$(stat -c %s "${img}")"
+    echo "pc.img.bmap: ${mapped_blocks} mapped blocks, $(numfmt --to=iec "${mapped_bytes}") of $(numfmt --to=iec "${apparent_bytes}") to write ($(( 100 * mapped_bytes / apparent_bytes ))%)"
+    echo "(ranges absent from the map are holes and are left unspecified on the target)"
 fi
 
 echo "Built ${BUILD_DIR}/pc.img"

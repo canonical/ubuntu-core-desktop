@@ -256,7 +256,7 @@ core24 KDE reference build (different repo,
   size numbers, the `--minimal` post-build truncate flag, and
   device-serial-registration gate traps.
 
-## Image size: --image-size / --minimal
+## Image size: --image-size / --minimal / --bmap / --seed-size
 
 - `--image-size <size>` (default 20G) is only a suggestion to
   `ubuntu-image`: below the computed minimum (declared structures
@@ -273,6 +273,25 @@ core24 KDE reference build (different repo,
   image copy before copying it elsewhere — first boot writes the
   rest of the partition table and the seed vfat into the file, so
   a booted image is no longer byte-identical to the build output.
+- `--bmap` writes `pc.img.bmap` (a bmaptool block map) next to the
+  image after the optional truncate. A bmap-aware writer transfers
+  only the mapped extents — ~2.3G of the 4.9G minimal image — and
+  verifies each range's sha256; ranges absent from the map are
+  holes and are left unspecified on the target. Needs `bmaptool`
+  on the build host.
+- `--seed-size <size>` overrides the gadget's ubuntu-seed
+  declaration for one build. ubuntu-seed is the only build-time
+  partition besides BIOS Boot, so its declaration is the minimum
+  image size AND the size snapd validates the installed partition
+  against: a partition smaller than the declaration does not boot,
+  and the partition can never grow later (device initialisation
+  extends only ubuntu-data). The shipped value lives in the gadget
+  repo; use this flag to measure a candidate, and read the build's
+  seed report (declared size vs one seed's snap payload) before
+  proposing it. The seed needs room for a second recovery system
+  (a remodel or essential-snap refresh writes one); one seed
+  measures ~2.34 GiB and a full-duplicate worst case ~4.68 GiB,
+  which is why the gadget declares 5000M.
 
 ## fakeroot sessions: never share one with a static (Go) binary
 
