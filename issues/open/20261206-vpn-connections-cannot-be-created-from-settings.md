@@ -89,7 +89,7 @@ The portal returns the raw path anyway, for this reason (traced with
     Running: snap routine portal-info <pid>
     Adding XdpAppInfo: io.snapcraft app '.' for :1.121
     Handling OpenFile
-    convert uri file:///home/ucd/ucd-wg.conf -> file:///home/ucd/ucd-wg.conf
+    convert uri file:///home/<user>/profile.conf -> file:///home/<user>/profile.conf
 
 - The frontend registers the chosen file with `Documents.AddFull` and
   the `as-needed-by-app` flag. The document portal then skips the grant
@@ -465,10 +465,10 @@ to 0700 and the connection still comes up.
   were corrected (now `a9f2720`); the tree is unchanged apart from the
   comment.
 - Gate 2 passed. On the image, importing the bundle records
-  `/home/ucd/Downloads/vpn/{ca.crt,client.crt,client.key,ta.key}` in the
-  profile and activation is denied:
+  `/home/<user>/Downloads/vpn/{ca.crt,client.crt,client.key,ta.key}` in
+  the profile and activation is denied:
   `apparmor="DENIED" ... profile="snap.network-manager.networkmanager"
-  name="/home/ucd/Downloads/vpn/ta.key" ... comm="nm-libnm-helper"`.
+  name="/home/<user>/Downloads/vpn/ta.key" ... comm="nm-libnm-helper"`.
 - Gate 3 passed. The patch adds `nmovpn_copy_referenced_file()` to
   `properties/import-export.c`, used by the importer for ca, cert, key,
   pkcs12, secret, tls-auth, tls-crypt, tls-crypt-v2, extra-certs and
@@ -502,9 +502,9 @@ to 0700 and the connection still comes up.
     `vpn-creds/1000/nm-openvpn/tw-test-{ca.crt,cert.crt,key.key,
     tls-auth.key}`, 0600 owned by the user, and nothing else; the
     profile points at those paths;
-  - switching it on brought up `tun0` 10.88.0.2 and
-    `http://10.88.0.1:8080` (bound only to the tunnel address)
-    answered `openvpn-tunnel-ok`;
+  - switching it on brought up `tun0` with an address from the
+    server's pool, and the service bound only to the server's tunnel
+    address answered;
   - after `rm -rf ~/Downloads/vpn`, switching off and on again
     reconnected and the service still answered;
   - `tw-test@2.conf` imported the same way (`tw-test@2-*` copies);
