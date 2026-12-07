@@ -100,9 +100,11 @@ network-manager: `--network-manager-snap <path>` (or a
 `<snaps-dir>/network-manager.snap` left by a local build) puts a locally
 built network-manager snap into the image instead of the store one. The
 gadget then connects it by snap name, because an unasserted snap has no
-store ID. Build it with `snapcraft pack` in a
-`local-sources/network-manager-snap` clone; a store-built image picks up
-the same change once the snap is released to `26/stable`.
+store ID, and it connects the snap's own privileged plugs
+(network-control, network-setup-control, ...), which only the published
+snap's store declaration would grant. Build it with `snapcraft pack` in
+a `local-sources/network-manager-snap` clone; a store-built image picks
+up the same change once the snap is released to `26/stable`.
 
 ### Keeping the cache current
 
