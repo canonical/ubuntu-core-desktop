@@ -474,6 +474,18 @@ connections.extend([
     (f"{session}:shell-startup-files", "snapd:personal-files"),
 ])
 
+if nm_by_name == "1":
+    # A locally built network-manager snap is unasserted, so none of its
+    # own plugs auto-connect (the store declaration is what grants them
+    # for the published snap): NetworkManager would come up unable to
+    # configure devices or to write its netplan configuration. Wire the
+    # ones that have an implicit system slot here.
+    for plug in ("firewall-control", "hardware-observe",
+                 "login-session-observe", "network-control",
+                 "network-observe", "network-setup-control",
+                 "network-setup-observe", "ppp"):
+        connections.append((f"network-manager:{plug}", f"system:{plug}"))
+
 header = next(i for i, line in enumerate(lines) if line.strip() == "connections:")
 end = next((i for i in range(header + 1, len(lines))
             if lines[i].strip() and not lines[i][0].isspace()
@@ -632,6 +644,15 @@ connections.extend([
     (f"{session}:plasma-core26", "plasma-core26-desktop:plasma-core26"),
     (f"{session}:kf6-core26", "kf6-core26:kf6-core26"),
 ])
+
+if nm_by_name == "1":
+    # See gnome_gadget_connections: an unasserted network-manager snap
+    # gets none of its own plugs auto-connected.
+    for plug in ("firewall-control", "hardware-observe",
+                 "login-session-observe", "network-control",
+                 "network-observe", "network-setup-control",
+                 "network-setup-observe", "ppp"):
+        connections.append((f"network-manager:{plug}", f"system:{plug}"))
 
 header = next(i for i, line in enumerate(lines) if line.strip() == "connections:")
 end = next((i for i in range(header + 1, len(lines))
