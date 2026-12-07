@@ -1,3 +1,8 @@
+---
+upstream: https://github.com/canonical/network-manager-snap/pull/88
+waiting_since: 2026-12-07
+---
+
 # VPN connections cannot be created from Settings
 
 ## Impact / Priority
