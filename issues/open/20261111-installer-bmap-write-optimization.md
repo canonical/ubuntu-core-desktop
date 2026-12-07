@@ -317,22 +317,31 @@ image.wic.bz2 + image.wic.bmap for exactly this reason).
       device-initialisation extension test still need a FRESH
       never-booted image (plain `build.sh --desktop gnome` -- see
       the correction at the extension-test todo below).
-- [ ] file the curtin MR: bmap support in write_image_to_disk()
-      (with fallback), cite the measurements above; note MAAS
-      benefit. DEFERRED per the owner -- local verification
-      first, MR not yet opened. Also MR 2 (separate): dd-zst
-      entry in curtin's extractor map (dd-gz/dd-xz/dd-bz2 exist;
-      dd-zst is missing upstream).
-- [ ] bmaptool create step in the image build pipeline (+ CI
-      assert that mapped% stays sane) -- currently done in the
-      installer build (build-installer.sh); move into the
-      canonical image build when the pipeline settles
-- [ ] subiquity: plumb the bmap path through the source catalog /
-      dd layout config (current hack: <image>.bmap filename
-      convention resolved inside the patched curtin)
-- [ ] ensure bmap-tools is present in the installer environment
-      (N/A for the current hack: the patch streams zstd + writes
-      ranges in python, stdlib only)
+- [x] curtin MRs FILED (2026-12-07): canonical/curtin#72 adds dd-zst
+      (sanitize_source + extractor map); canonical/curtin#73 adds the
+      bmap writer (new curtin/bmap.py, used when <image>.bmap exists,
+      dd fallback otherwise; stacked on #72 because the compressed-image
+      case needs the dd-zst type). Both carry unit tests; #73's writer
+      verifies BmapFileChecksum/ChecksumType, handles a partial last
+      block and checks the stream length. The local installer patch
+      and these PRs share the same logic (the PR version is the cleaned
+      up module).
+- [x] bmap create step in the image build pipeline: DONE 2026-12-07
+      as `build.sh --bmap` (writes pc.img.bmap after the optional
+      truncate and prints mapped blocks + ratio); build-installer.sh
+      copies <image>.bmap when present and falls back to bmaptool
+      create. The product pipeline should pass --bmap and assert the
+      mapped ratio (a bmap covering ~100% of the image would mean the
+      build stopped writing sparse output).
+- [x] bmap path plumbing: DECIDED 2026-12-07 -- keep the Yocto
+      filename convention (<image>.bmap next to the image), so no
+      subiquity change is needed; both the patched curtin and the
+      upstream PR resolve it after stripping file://. An explicit
+      source-catalog field can follow if subiquity ever wants to
+      advertise it in the UI.
+- [x] bmap-tools dependency: N/A -- the writer is stdlib only (zstd
+      CLI as for dd-zst). The upstream PR uses the same approach, so
+      no bmap-tools package is needed in the live env or the snap.
 - [x] verify device-initialisation extension on a FRESH image:
       DONE (2026-11-12 23:5x) -- THE DECISIVE ANSWER: YES, IT
       EXTENDS. The owner built a fresh never-booted image
@@ -387,8 +396,11 @@ image.wic.bz2 + image.wic.bmap for exactly this reason).
       proof). Install time is already solved by bmap
       (unchanged: the mapped block count is identical for the
       minimal image).
-- [ ] update installer/README + the PR#95 parity note once
-      landed
+- [x] installer/README updated 2026-12-07 with the minimal-image
+      install, the build container setup, the harness caveat and the
+      new limits. (No standalone PR#95 parity note exists in this
+      tracker; the imagecraft-parity item lives in the smaller-image
+      note's history.)
 
 ## verification state at compaction (2026-11-12 ~15:30)
 
@@ -410,3 +422,47 @@ image.wic.bz2 + image.wic.bmap for exactly this reason).
 - worktree: ~/git/ucd-installer-iso branch installer-iso; the
   patcher regex cleanup (no-backslash) is UNCOMMITTED -- commit
   it.
+
+## 2026-12-07: minimal-image install verified; writer hardened; MRs filed
+
+The installer now consumes a `build.sh --minimal --bmap` image and the
+whole flow is verified end-to-end (QEMU UEFI, 64G target):
+
+- image: 5000M seed (gadget PR #18 landed directly on desktop/26 as
+  7c23218), 4.9G apparent, 2.3G allocated, bmap 597,153 blocks.
+- install: 2,448,037,888 bytes written (2.45 GB, 46% of the image);
+  previously 5.14G for the 20G image, and a full dd of this image would
+  be 4.9G.
+- integrity: the installed seed is byte-identical to the source image
+  (compared pc-kernel snap md5s); the ISO's bmap is identical to the
+  build artifact.
+- first boot: created ubuntu-boot 750M / ubuntu-save 32M / ubuntu-data
+  58.35 GiB (filling the disk; ext4 resized to match), seeded, and
+  reached the login prompt in that same boot -- no second reboot.
+- ISO: 3.7G (01ebc35c...), md5sum.txt has 19 entries and no
+  pc.img.zst.
+
+Writer hardening before the run (commit 395316c): the old writer
+trusted a bmap whose own checksum it never checked, so a truncated map
+parsed as a subset of ranges and the install "succeeded" with data
+missing. It now verifies BmapFileChecksum (and BmapFileSHA1 for 1.3),
+refuses a checksummed format with no checksum, honours ChecksumType,
+derives the decompressor from the source type, sizes the last range
+from ImageSize (partial last block) and checks the total stream length.
+Exercised against bmaptool 3.9 maps plus corrupt/truncated/wrong-image/
+short-stream inputs.
+
+Other changes: build-installer.sh refuses an image with more than the
+two build-time partitions (a booted image would skip device init),
+invalidates the cached zst+bmap on image size/mtime change, drops
+pc.img.zst from md5sum.txt (the bmap covers the same bytes better),
+builds the patch layer in tmpfs with trusted.* xattrs excluded (the
+unprivileged build container cannot write the overlay xattrs carried by
+the published subiquity snap), and leaves an already-bmap-capable
+curtin unpatched.
+
+Open: blkdiscard-before-write on reinstall (stale GPT backup from a
+previous layout survives a bmap write; snapd repairs the GPT on first
+boot, but the hygiene decision is still open); upstream review of
+#72/#73; seed floor measurement (see 20261207 seed-sizing note in
+20261004-installer.md).

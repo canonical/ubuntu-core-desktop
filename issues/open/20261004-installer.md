@@ -121,3 +121,42 @@ installing Ubuntu Core Desktop.
   this into our existing process? If this is not the right thing, then
   what should we do? We can write something from scratch, or we can
   adopt something that other people have used.
+
+## 2026-12-07: minimal-image installer verified end to end
+
+The installer prototype (installer/ in the installer-iso worktree) now
+installs the minimal seed-only image produced by `build.sh --minimal
+--bmap`, and the whole chain is verified in QEMU/UEFI on a 64G target:
+
+- the installer writes 2.45G (the bmap-mapped ranges of the 4.9G
+  image), verified byte-identical to the source image;
+- the installed disk boots, and the first boot creates
+  ubuntu-boot/save/data and extends ubuntu-data to 58.35G (filling the
+  disk) in that same boot, then seeds to the login prompt -- one reboot
+  after the installer, no second reboot (UC26 canInstallAndRunAtOnce);
+- ISO is 3.7G, and the install no longer hashes the 2.1G embedded image
+  during the medium integrity check.
+
+Remaining before this is a product installer:
+- reboot UX: after the install the firmware may boot the USB stick
+  again. The TUI's "Reboot Now" does not remove/eject the medium, and
+  using QMP medium removal + in-place reboot hung in OVMF/GRUB on the
+  last run (the same disk boots in a fresh VM). Needs a real-hardware
+  test and probably an "remove the installation medium" instruction or
+  a one-shot `efibootmgr -n` boot of the installed disk.
+- the first-boot user wizard is still a separate step (the tested image
+  has no baked-in user, so the serial console ends at the login prompt;
+  the desktop session requires the wizard).
+- seed sizing: the gadget declares ubuntu-seed 5000M, which is content
+  (2.34G) plus a worst-case full-seed remodel, not a measured floor.
+  `build.sh --seed-size` now exists to measure a candidate, and the
+  build reports the declaration against the image's allocated size and
+  warns when a second seed cannot fit. The floor depends on whether a
+  new recovery system shares snap blobs (~+0.65G) or duplicates the
+  seed (4.68G); measuring it needs a forced recovery-system creation
+  (refresh an essential snap to another revision, or remodel) on a
+  small-seed image. The seed cannot be grown later, so this number
+  must be right before release.
+- product integration: the installer build currently lives in the
+  installer-iso worktree and consumes a pc.img path; the imagecraft/
+  build.sh output interface is still to be settled.
