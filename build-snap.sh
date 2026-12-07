@@ -68,6 +68,27 @@ meta_field() {
     component_table | awk -F'|' -v n="$1" -v f="$2" '$1 == n { print $f; found = 1 } END { exit found ? 0 : 1 }'
 }
 
+# Run snapcraft without the launching shell's no_proxy.
+#
+# craft-providers writes the caller's proxy environment over
+# /etc/environment inside the build instance, and /etc/environment is
+# applied by PAM, so it wins over the LXD profile's exec-time value. The
+# pkgproxy setup puts the exemption the instance actually needs in that
+# profile (environment.no_proxy includes the proxy's own address); when
+# the launching shell exports its own no_proxy (agent sessions do), that
+# value replaces the profile's and Go sends its GOPROXY request through
+# pkgproxy to pkgproxy itself, which answers 403 "cannot connect to this
+# machine on behalf of a client".
+#
+# Dropping the variable here lets the profile's value apply. It is a
+# no-op when the launcher exports nothing, and it needs no knowledge of
+# the proxy address. Remove it once the craft tooling stops forwarding
+# the host's no_proxy into managed instances (craft-providers /
+# craft-application, not pkgproxy).
+snapcraft_cmd() {
+    env -u no_proxy -u NO_PROXY snapcraft "$@"
+}
+
 # --- Per-component build recipes --------------------------------------
 #
 # Each runs with the working directory already set to the source tree, and
@@ -99,7 +120,7 @@ build_kf6_core26() {
 build_ubuntu_desktop_a11y() {
     SNAP_PROJECT_DIR="${PWD}/snap"
     cd snap
-    snapcraft pack
+    snapcraft_cmd pack
 }
 
 # --- State tracking ---------------------------------------------------
@@ -136,7 +157,7 @@ snapcraft_clean() {
     local dir=$1
     local yaml="" backup="" rc=0
 
-    if ( cd "${dir}" && snapcraft clean ); then
+    if ( cd "${dir}" && snapcraft_cmd clean ); then
         return 0
     fi
 
@@ -154,7 +175,7 @@ snapcraft_clean() {
     echo "==> snapcraft clean: retrying with the core26 base placeholder"
     cp -f "${yaml}" "${backup}"
     sed -i 's/^base: core26-desktop$/base: core26/' "${yaml}"
-    ( cd "${dir}" && snapcraft clean ) || rc=$?
+    ( cd "${dir}" && snapcraft_cmd clean ) || rc=$?
     mv -f "${backup}" "${yaml}"
     return "${rc}"
 }
@@ -259,7 +280,7 @@ cd "${source_dir}"
 if declare -F "${recipe}" >/dev/null; then
     "${recipe}"
 else
-    snapcraft pack
+    snapcraft_cmd pack
 fi
 
 # Pick the snap this build produced (recipes may emit more than one, and

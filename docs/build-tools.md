@@ -345,6 +345,34 @@ set <instance> environment.GOPROXY direct`, or
 `build-environment: GOPROXY: direct` in the Go parts) still work
 but bypass the cache.
 
+The instance's proxy settings come from the snapcraft LXD project
+profile, which `pkgproxyctl setup snapcraft` fills in: `http_proxy` and
+a `no_proxy` that already exempts the proxy's own address. That profile
+value is what the instance needs. However, craft-providers overwrites
+the instance's `/etc/environment` with the *launching* shell's proxy
+environment, and `/etc/environment` is applied by PAM, so it wins over
+the profile: a launcher that exports its own `no_proxy` (agent sessions
+do) replaces the profile's exemption, Go sends its GOPROXY request
+through pkgproxy to pkgproxy itself, and the build fails with "cannot
+connect to this machine on behalf of a client".
+
+`./build-snap.sh` therefore runs snapcraft with `no_proxy` and
+`NO_PROXY` unset, so the profile's value applies. It is a no-op when
+the launcher exports nothing, needs no knowledge of the proxy address,
+and requires nothing to be exported by hand.
+
+The refusal itself is by design, not a pkgproxy bug: pkgproxy refuses a
+request addressed to itself instead of proxying it. zygoon/pkgproxy#200
+(closed 2026-12-03, in rev 171) only improved the message for the
+hostname form -- `http://pkgproxy:3142/...` now answers "cannot serve a
+request for a pkgproxy that was sent through a proxy: add pkgproxy to
+no_proxy" -- while the IP form still takes the older dial-guard path
+("cannot connect to this machine on behalf of a client"). Neither form
+starts working, so the exemption is still required; the forwarding of a
+host-topology `no_proxy` into a managed instance is an upstream
+craft-tooling defect (craft-providers / craft-application, not
+pkgproxy), and the `no_proxy` unsetting above can go once it is fixed.
+
 LXD base-instance repair (2026-11-20, snapcraft 9): if the cached
 base instance is gone, recreating it fails at "failed to inject
 host's snap 'craft-sd'" — the instance's snapd is pointed at
