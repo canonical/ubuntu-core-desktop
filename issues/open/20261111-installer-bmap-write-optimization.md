@@ -380,7 +380,12 @@ image.wic.bz2 + image.wic.bmap for exactly this reason).
       artifact pc.img.zst was never affected (zstd compresses
       zeros either way; 2.1G for this image). Bind mounts (like
       /input) DO preserve sparseness.
-- [ ] decide blkdiscard-before-write (hygiene on reinstall)
+- [x] decide blkdiscard-before-write (hygiene on reinstall):
+      DECIDED 2026-12-07 -- not needed for the GPT reason: curtin wipes
+      previous storage before a dd/bmap write, including the old backup
+      GPT (verified by reinstalling onto a first-booted disk). The old
+      data itself survives in the untouched part of each partition; see
+      the reinstall section at the end.
 - [x] optionally: gadget PR shrinking ubuntu-seed 7000M ->
       5000M: DONE (2026-11-13, branch smaller-seed in
       pc-amd64-gadget-desktop, both amd64+arm64 yamls). Seed
@@ -461,8 +466,61 @@ unprivileged build container cannot write the overlay xattrs carried by
 the published subiquity snap), and leaves an already-bmap-capable
 curtin unpatched.
 
-Open: blkdiscard-before-write on reinstall (stale GPT backup from a
-previous layout survives a bmap write; snapd repairs the GPT on first
-boot, but the hygiene decision is still open); upstream review of
-#72/#73; seed floor measurement (see 20261207 seed-sizing note in
+Open: reinstall hygiene (old data in free space survives a reinstall;
+see the 2026-12-07 reinstall section -- the GPT part is resolved, the
+data-erasure part is a product decision); upstream review of #72/#73;
+seed floor measurement (see 20261207 seed-sizing note in
 20261004-installer.md).
+
+## 2026-12-07: reinstall onto a used disk (stale GPT) verified
+
+The open question was whether a bmap write onto a disk that already
+has an OS leaves a stale backup GPT behind and whether first boot
+repairs it. Measured on QEMU UEFI with a 64G qcow2 target:
+
+1. Installed the ISO on a blank disk, first-booted it to the login
+   prompt: 5 partitions, ubuntu-data to the disk end, backup GPT at
+   LBA 134217727, ubuntu-boot/save/data UUIDs
+   b290d744/0f8aa729/2c3787ad.
+2. Booted the same ISO again with the used disk attached (OVMF picks
+   the installed ESP first; ESC at the TianoCore splash opens the boot
+   manager, or use the installed GRUB's "UEFI Firmware Settings"),
+   installed over it, and powered off at the completion dialog so the
+   disk could be inspected *before* first boot.
+3. Offline inspection of that intermediate disk (2 partitions only):
+   - the GPT is internally consistent at the image's size: primary
+     alternate LBA 10246143, backup there too, last usable 10246110;
+   - it does not match the 64G disk: `sgdisk -v` reports "The secondary
+     header's self-pointer indicates that it doesn't reside at the end
+     of the disk", and the next kernel boot prints "Primary header
+     thinks Alt. header is not at the end of the disk. 10246143 !=
+     134217727 / Use GNU Parted to correct GPT errors", then continues
+     with vda1 vda2 (same warning as a first install on a blank disk --
+     it comes from writing a 5.25G image to a bigger disk, not from the
+     reinstall);
+   - proof of what removed the old layout: the disk's last sector (old
+     backup GPT) and the first/last 1 MiB of every old partition are
+     zero, while the rest of the old filesystems is intact (the old
+     ubuntu-data backup superblock, 128 MiB in, still carries UUID
+     2c3787ad). curtin wipes previous storage before a dd/bmap write:
+     clear_holders -> wipe_volume(dev, 'superblock') -> quick_zero()
+     runs wipefs -a and writes 1 MiB at each end of the disk and of
+     every pre-existing partition (curtin/block/__init__.py:1194).
+     So "a stale GPT backup from a previous layout survives a bmap
+     write" is NOT true for this pipeline; it would need the bmap
+     writer used outside curtin (e.g. a bare bmaptool copy).
+4. First boot of the reinstalled disk: same as a first install --
+   kernel uses the primary GPT, gadget install mode creates
+   ubuntu-boot 750M / ubuntu-save 32M / ubuntu-data 58.35 GiB with new
+   ext4 UUIDs (b9614868/031d5869/bef43f12), seeds and reaches the
+   login prompt. Final offline `sgdisk -v`: "No problems found",
+   backup GPT at LBA 134217727, identical layout to the first install.
+
+Decision: no blkdiscard-before-write for the GPT reason -- curtin
+already removes the old table and the first boot relocates the backup
+GPT. The remaining, separate issue is data erasure: a reinstall leaves
+the old filesystems' data on disk (only their first/last 1 MiB are
+zeroed and the image's mapped ranges overwritten). That is a product
+decision, not a correctness bug, and a silent whole-disk erase in the
+installer would be a costly and risky extra step; if it is wanted it
+should be an explicit "erase disk" option.

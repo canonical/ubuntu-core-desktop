@@ -66,6 +66,14 @@ it.
   reboot into the installed system; first boot creates
   ubuntu-boot/save/data, extends ubuntu-data to fill the disk and seeds
   to the login prompt.
+- Verified (2026-12-07): reinstall over an already-installed disk.
+  curtin wipes the previous storage before the write (including the old
+  backup GPT at the disk end); the intermediate GPT points its backup
+  at the image's end, the kernel prints one GPT warning and uses the
+  primary, and first boot repairs the layout to the same 5-partition
+  disk as a fresh install (`sgdisk -v`: no problems). The old
+  filesystems' bulk data is *not* erased -- see the reinstall section in
+  `20261111-installer-bmap-write-optimization.md`.
 - The curtin/bmap support is upstream as canonical/curtin#72 (dd-zst)
   and #73 (bmap). Until a released subiquity snap carries them, the
   installer ships a patched snap through a casper layer.

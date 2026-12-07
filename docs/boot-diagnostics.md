@@ -116,6 +116,19 @@ blocks auto-refresh instead (worse trade) — don't reach for it as a fix.
   the TPM, no further kernel serial output, no partitions created) —
   treat the encrypted path as unverified until investigated separately,
   don't assume it works the same as the unencrypted fallback.
+- "GPT: Primary header thinks Alt. header is not at the end of the disk
+  ... Use GNU Parted to correct GPT errors" on the first boot after an
+  install is EXPECTED, not a failure: the image (and its GPT) ends at
+  ~5.25G while the disk is larger, so the backup header sits at the
+  image's end. The kernel uses the primary and the same boot's install
+  mode rewrites the table and relocates the backup to the disk end
+  (verified 2026-12-07; the final disk passes `sgdisk -v`). The same
+  message appears when reinstalling over a used disk: curtin wipes
+  previous storage before the dd/bmap write (wipefs -a and 1 MiB at
+  each end of the disk and of every pre-existing partition), so the old
+  backup GPT is removed, then first boot repairs the new one. The old
+  filesystems' bulk data is NOT erased (only their first/last 1 MiB),
+  so don't describe a reinstall as a secure erase.
 - Verification tools: `sfdisk -d`/`sgdisk -p` (read-only, work on image
   files), `du -h --apparent-size` vs `du -h` (holes vs content),
   `bmaptool create` (`MappedBlocksCount` = actual install-time bytes).
