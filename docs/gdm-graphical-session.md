@@ -967,3 +967,47 @@ tooling reading the /etc/writable path sees old data once the wizard
 has rewritten it. Verified end-to-end: the setting persisted across
 reboot and GDM autologged the created user straight into the confined
 session (wayland-0 -> snap.ubuntu-desktop-session/wayland-0).
+
+## VPN profiles created in GNOME Settings
+
+The VPN provider lives in two snaps. `gnome-desktop-runtime` ships the
+client side (the `.name` metadata, the thin plugin, the GTK4 editor
+and the auth dialog; built from source to carry a patch) and the
+session snap binds the two compiled-in directories
+(`/usr/lib/NetworkManager/VPN`, `/usr/lib/<triplet>/NetworkManager`)
+plus `/usr/libexec/nm-openvpn-auth-dialog`, because libnm dlopens the
+plugin from those absolute paths (see the layout-binds section). The
+`network-manager` snap owns the service side.
+
+Settings marks every profile it creates private
+(`connection.permissions=user:<name>`), so the daemon reads the
+profile's certificate files through `nm-libnm-helper read-file-as-user`
+— as the user, but under the network-manager snap's AppArmor profile.
+The daemon itself (root, in its own snap) can see neither `$HOME` nor
+the session snap's data.
+
+`NM_CERT_PATH` is the contract between the two sides. The Settings
+launcher (`scripts/run-gnome-control-center.sh`) sets it to
+`$SNAP_COMMON/vpn-creds/<uid>` (0700), which the session snap exports
+over the `vpn-creds` content interface and the gadget connects to the
+network-manager snap's matching plug. `nm_vpn_plugin_utils_get_cert_path()`
+appends `nm-openvpn`, so the plugin writes there and records those
+paths in the profile. Only the editing process reads the variable,
+never the daemon.
+
+The plugin is patched to copy *every* file a profile refers to (not
+just the blobs it extracts from embedded `<ca>`/`<cert>`/... sections)
+into that directory, so a bundle whose `.conf` names `ca.crt` etc.
+still works after the unzipped folder is deleted, and the daemon needs
+no access beyond `vpn-creds`.
+
+The file chooser is the document portal's, but it returns the plain
+path: before granting a document it asks `snap routine file-access`
+whether the snap can already read the file, and that check is
+snap-wide, so `home` on the Settings app makes it answer yes and no
+document is granted. That is why Settings keeps a broad `home` plug
+until file access can be checked per app. Separate bug: the session
+snap ships no desktop files, so `snap routine portal-info` reports an
+empty one and every session-snap app shares the portal identity `.`
+(`filepath.Base("")`), which the permission store and document grants
+then key on.
