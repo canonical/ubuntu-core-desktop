@@ -169,14 +169,20 @@ Three bugs blocked every private VPN profile with certificate files,
 independently of where the files live:
 
 1. `nm_utils_set_effective_user()` calls `initgroups()`, i.e.
-   `setgroups()` with a group list. snapd's seccomp template grants
-   `setgroups 0` only to snaps declaring `system-usernames`, so the
-   helper failed with "failed to reset supplementary group list to
-   1000: Operation not permitted" (`syscall=116`).
+   `setgroups()` with a group list. The stock seccomp template allows
+   no `setgroups()` at all for a snap without `system-usernames`, so
+   the helper failed with "failed to reset supplementary group list to
+   1000: Operation not permitted" (`syscall=116`). Fixed by clearing
+   the supplementary groups instead, and skipping the call when the
+   list is already empty — which it is for the root service — so no
+   `setgroups()` reaches seccomp and no snapd change is needed.
 2. `nm_utils_copy_cert_as_user()` creates `/run/NetworkManager/cert`
    with mode 0600 (no execute bit); a confined root without
    `CAP_DAC_OVERRIDE` then fails `mkstemp()` ("Failure creating the
-   temporary file"). Upstream main already uses 0700.
+   temporary file"). Upstream fixed this in `0d0b03e7d3f3`; the snap
+   backports it and adds a patch that repairs a directory left at 0600
+   earlier in the same boot (`/run` is a tmpfs, so a refresh would
+   otherwise need a reboot).
 3. (image tooling) A locally built, unasserted network-manager snap gets
    none of its own privileged plugs auto-connected (the store
    declaration grants them), so it could not manage devices or write
@@ -196,11 +202,16 @@ independently of where the files live:
   of the OpenVPN plugin, `31e276d` Ship a patched, from-source OpenVPN
   client (replaces the deb extraction; carries
   `patches/network-manager-openvpn-copy-referenced-files.patch`)
-- `ubuntu-core-desktop-snapd` (desktop/26): `24bb1eefdf`
-  interfaces/seccomp: allow clearing the group list for every snap
-- `network-manager-snap` (snap-26): `9ea3e1b` Patch NetworkManager for
-  confined private VPN connections (patches 0004 setgroups, 0005
-  cert dir 0700)
+- `network-manager-snap`: `f74c998` on branch
+  `private-connections-confined`, opened as
+  https://github.com/canonical/network-manager-snap/pull/88 — patches
+  0004 (skip/clear supplementary groups), 0005 (backport of upstream
+  `0d0b03e7d3f3`, cert dir 0700) and 0006 (repair an existing 0600
+  directory). The earlier single commit `9ea3e1b` was replaced after
+  review; see the progress log.
+- `ubuntu-core-desktop-snapd`: no change needed. The seccomp commit
+  `24bb1eefdf` (allow `setgroups 0` for every snap) was dropped: the
+  reviewed 0004 never calls `setgroups()`.
 - this repo: `afe8a4f` build: allow a locally built network-manager
   snap (`--network-manager-snap`, name-based gadget endpoints),
   `0710e4a` connect network-manager's own plugs for a local snap,
@@ -429,6 +440,17 @@ snapcraft`), remove the RAM image, release scratch.
 
 Gate 9: no qemu process with our MACs; no snapcraft build instances of
 ours; `agent-scratch status` shows nothing left.
+
+Post-review note (added after the gates): an independent review of the
+network-manager-snap patch found that 0004 as first written only worked
+on the snapd fork, because the stock template allows no `setgroups()`
+at all. The series was rewritten (getgroups first, skip the call when
+empty), 0005 became a properly attributed backport of upstream
+`0d0b03e7d3f3`, and the 0600-directory repair moved to its own 0006.
+Re-verified on a rebuilt image with the snapd seccomp commit dropped:
+the bundle still imports and connects, no `setgroups()` is attempted,
+and a `/run/NetworkManager/cert` pre-created as root 0600 is repaired
+to 0700 and the connection still comes up.
 
 ## Progress log (2026-12-07)
 
