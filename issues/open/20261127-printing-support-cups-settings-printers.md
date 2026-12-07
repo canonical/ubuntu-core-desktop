@@ -412,3 +412,28 @@ This is the check CI runs; it must fail if printing regresses.
   reach it".
 - `docs/core-base-desktop.md` (base build, `/var/cups` workaround) and
   `docs/gdm-graphical-session.md` (session snap architecture).
+
+## Update (2026-12-06): the cups snap alone is not enough
+
+Tested on a GNOME image with the `gnome-control-center` plugs added
+(`20261206-settings-network-panel-cannot-reach-networkmanager.md`):
+
+- `snap install cups` works (OpenPrinting, 2.4.20-1, core26) and
+  `cups.cupsd` listens on port 631. The GNOME model does not include the
+  snap, and the GNOME gadget has no `cups-control` connection (only the
+  KDE gadget does), so a manual
+  `snap connect ubuntu-desktop-session:cups-control cups:cups-control`
+  is needed.
+- With that, the Printers panel appears and shows "No Printers" with an
+  "Add Printer..." button, and cupsd is reachable (cups-client rules are
+  in the app's profile).
+- The panel is locked: it shows "Error - some settings cannot be
+  unlocked", and pressing "Add Printer..." does nothing.
+- The runtime has no `cups-pk-helper` (`usr/libexec` has only
+  `gnome-control-center-print-renderer`, `gsd-print-notifications`,
+  `gsd-printer`) and no cups polkit action file, which is the cause
+  predicted above.
+
+So the snap is necessary but not sufficient: it still needs (a) to be in
+the model with a `cups-control` gadget connection, and (b) the
+cups-pk-helper + polkit policy half of this issue.
