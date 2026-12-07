@@ -128,6 +128,16 @@ policy) vs. kernel audit lines with `apparmor="DENIED"` (AppArmor) to
 tell which mechanism is actually responsible before spending time on
 a fix.
 
+## snap connections: read the Slot column, not the Notes column
+
+`snap connections <snap>` prints `Interface  Plug  Slot  Notes`. A plug
+is connected when the Slot column names a slot (`:network-control` for
+the system slot); `-` in that column means unconnected. A `-` in the
+Notes column means only "no notes" (no manual/override marker), NOT
+"not connected". Misreading it makes a working auto-connection look
+missing, and vice versa for `snap connect` (which then adds the note
+`manual`).
+
 ## Diagnosing what a system daemon passes to a CLI tool it shells out to
 
 Ubuntu Core images may not have `strace`. To see exactly how a daemon
