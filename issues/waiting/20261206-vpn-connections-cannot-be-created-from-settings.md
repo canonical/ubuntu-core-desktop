@@ -188,7 +188,7 @@ independently of where the files live:
    declaration grants them), so it could not manage devices or write
    netplan ("netplan generate failed").
 
-## Commits so far (all local, unpushed)
+## Commits (pushed to `desktop/26`)
 
 - `ubuntu-desktop-session-snap` (desktop/26):
   - `c3c017b` layout: expose the OpenVPN plugin to the session
@@ -199,7 +199,7 @@ independently of where the files live:
     NetworkManager (slot, configure hook, launcher with `NM_CERT_PATH`)
   - plus the earlier `2ad177a` / `7167a39` from the panel issue
 - `gnome-desktop-runtime` (desktop/26): `8e5ef0c` Ship the client side
-  of the OpenVPN plugin, `31e276d` Ship a patched, from-source OpenVPN
+  of the OpenVPN plugin, `70e0a71` Ship a patched, from-source OpenVPN
   client (replaces the deb extraction; carries
   `patches/network-manager-openvpn-copy-referenced-files.patch`)
 - `network-manager-snap`: `f74c998` on branch
