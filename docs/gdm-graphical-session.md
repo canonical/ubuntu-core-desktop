@@ -411,6 +411,19 @@ providers (e.g. network-manager, bluez) are still referenced by their
 real snap-id since those are always installed from the store. This
 replaced an older runtime systemd-oneshot `snap connect` workaround.
 
+Preseeding needs two extra conditions for these connections to be in
+the preseeded profiles: the interface manager must select the `snapd`
+system mapper even though it starts with an empty state, or `system:`
+entries resolve to `core` and are silently dropped; and the
+hook-free connections (with a `setup-profiles`) must run before
+`mark-preseeded`, because preseed used to defer all connections to
+first boot when any connection had an interface hook. Both are fixed
+in the snapd fork (`canonical/ubuntu-core-desktop-snapd`
+`desktop/26`, commit `2bd57036db`). When debugging a preseeded image,
+check `snap connections` on first boot and the `by-gadget` entries in
+the preseeded `state.json`; the session profile should contain the
+`org.freedesktop.systemd1` rules from `systemd-user-control`.
+
 Useful debugging methods:
 
 - SSH into the booted QEMU VM — the *first* boot installs and reboots;

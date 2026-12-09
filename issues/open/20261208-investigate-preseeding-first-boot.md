@@ -335,6 +335,53 @@ their snapd fork instead of asking the store.
   pathological case), so that cost moves from the boot gate into the
   image build.
 
+## Preseeded session failure: deferred gadget connections (2026-12-09)
+
+The first preseeded CI gate run (`48325671412`) reached GDM but never
+started `gnome-shell`. The confined session aborted after
+`snap.ubuntu-desktop-session.ubuntu-desktop-session` was denied
+`GetUnit`, `ResetFailed` and `StartUnit` on the systemd user bus. The
+same failure reproduced on a locally built preseeded image.
+
+Two independent snapd bugs caused it:
+
+1. `overlord/ifacestate` deferred **all** gadget connections to first
+   boot when any connection had an interface hook, and generated the
+   preseeded profiles before those connections. The session profile
+   had no `org.freedesktop.systemd1` rules at all.
+2. During preseeding the interface manager starts with an empty state,
+   so it never selected the `snapd` system-snap mapper. Gadget
+   connections using the `system:` slot nickname were resolved to
+   `core`, which has no implicit slots on UC26, and were silently
+   dropped. `snap connections` showed the session's
+   `systemd-user-control`, `systemd-user-environment`,
+   `gdm-session-control`, `desktop-launch` and `login-session-*`
+   plugs unconnected even though they were in `gadget.yaml`.
+
+Both are fixed in the snapd fork (`canonical/ubuntu-core-desktop-snapd`,
+commit `2bd57036db`, `desktop/26`):
+
+- hook-free connections, and a `setup-profiles` task for them, run
+  during preseeding before `mark-preseeded`; only hook-bearing
+  connections and the final `setup-profiles` are deferred to first
+  boot;
+- the system mapper is selected when a snapd snap is set up after the
+  manager has started.
+
+Verified on a locally built preseeded image with the patched snapd:
+
+- the preseeded session profile has 17 `org.freedesktop.systemd1`
+  rules (was 0);
+- the preseeded `conns` state has all six session system connections
+  marked `by-gadget`;
+- first boot reaches SSH in ~20 s and a `gate` session on `seat0`
+  running `gnome-shell` in ~25 s, with no `gnome-session` `ANOM_ABEND`
+  or systemd D-Bus denials;
+- a warm reboot also comes back with `gnome-shell` on `seat0`.
+
+The gate was correct to assert the session, not just GDM: the earlier
+"GDM active" measurement missed this entirely.
+
 ## Open questions
 
 - Preseed signing key for CI: the workflow expects the `test` brand key
@@ -367,6 +414,12 @@ unmodified snaps. What remains before it becomes the CI/release default:
   `PRESEED_SIGNING_KEY` secret before the next release build; fork PRs
   intentionally stay non-preseeded. Once a preseeded gate run is green,
   drop the 30-minute SSH wait budget.
+- **snapd fork**: the preseeded-session fixes (hook-free connections
+  during preseeding and the system mapper selection) are in
+  `canonical/ubuntu-core-desktop-snapd` `desktop/26`, commit
+  `2bd57036db`. The image workflow consumes the `snapd.snap` asset from
+  the fork's `desktop-26-latest` release, so a new asset must be
+  published before re-running the image gate.
 - **preseed signing key**: the assertion is signed per build. Add the
   `test` brand key to GitHub Actions as `PRESEED_SIGNING_KEY` (base64
   of `gpg --export-secret-keys test`), or replace it with a dedicated
@@ -380,11 +433,12 @@ unmodified snaps. What remains before it becomes the CI/release default:
   declaration request and dropping the deny (the search for a
   fork-local "deny except us" is closed: not expressible).
 - **upstream**: snapd `image.Options` + ubuntu-image flag for the same
-  behaviour, so `tools/preseed-builder` can be retired.
-- On this host a preseeded image boots to GDM in ~35 s instead of
-  ~102 s; the build cost is ~26 s per build. Preseeding does not remove
-  the CI runner's AppArmor compile cost, it moves it from every boot
-  into every image build.
+  behaviour, so `tools/preseed-builder` can be retired; the two
+  preseeding fixes are also upstream candidates.
+- On this host a preseeded image boots to a `gnome-shell` session on
+  `seat0` in ~25 s instead of ~102 s; the build cost is ~26 s per
+  build. Preseeding does not remove the CI runner's AppArmor compile
+  cost, it moves it from every boot into every image build.
 
 ## References
 
