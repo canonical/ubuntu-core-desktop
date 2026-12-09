@@ -62,7 +62,7 @@ home=$(getent passwd "${SUDO_USER:-root}" | cut -d: -f6)
 
 rc=0
 ubuntu_image=/usr/local/libexec/ubuntu-core-desktop/ubuntu-image
-if [[ ! -x ${ubuntu_image} ]]; then
+if [ ! -x "${ubuntu_image}" ]; then
     ubuntu_image=ubuntu-image
 fi
 env -i \
