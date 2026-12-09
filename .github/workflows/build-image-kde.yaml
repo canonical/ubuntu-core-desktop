@@ -83,6 +83,22 @@ jobs:
           sudo apt-get install -y squashfs-tools dosfstools mtools fakeroot crudini zstd
           sudo snap install --classic ubuntu-image
 
+      - name: Enable KVM and install QEMU for the boot gate
+        # Also provides the QEMU/busybox/binutils dependencies of the
+        # AppArmor feature extraction below, so it must run first.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 ovmf \
+            busybox-static cpio binutils
+          # Hosted runners expose /dev/kvm but only to the kvm group
+          # (github.blog changelog 2024-04-02, "hardware accelerated
+          # Android virtualization").
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm || true
+
       - name: Set up Go for the preseed builder
         uses: actions/setup-go@v5
         with:
@@ -208,20 +224,6 @@ jobs:
             echo "KERNEL_NAME=${kernel_name}"
             echo "KERNEL_REVISION=${revision}"
           } >> "$GITHUB_ENV"
-
-      - name: Enable KVM and install QEMU for the boot gate
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 ovmf \
-            busybox-static cpio binutils
-          # Hosted runners expose /dev/kvm but only to the kvm group
-          # (github.blog changelog 2024-04-02, "hardware accelerated
-          # Android virtualization").
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-            | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          ls -l /dev/kvm || true
 
       - name: Boot gate (asserts the Plasma session actually starts)
         # The published image has no credentials (first boot runs the
