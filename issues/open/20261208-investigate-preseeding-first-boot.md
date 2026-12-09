@@ -1,0 +1,332 @@
+# Preseed the image to cut first-boot time
+
+## Impact / Priority
+
+Medium. Every image built by this repo seeds snapd from scratch on its
+first boot: AppArmor profiles are compiled, mount units and the snapd
+state database are created, and GDM is ordered behind
+`snapd.seeded.service`. The user watches a blank/splash screen for that
+whole time.
+
+Measured/known costs today (see
+`20261125-apparmor-profile-setup-slow-single-threaded.md`):
+
+- ~90 s to seed on a fast laptop;
+- ~2-3 min in the CI gate VM with 4 vCPUs;
+- 20+ min on a contended CI runner (the pathological case).
+
+No functionality is lost, but this is the dominant first-boot UX cost
+and the reason the CI boot gate needs a 30-minute budget.
+
+## What preseeding does (verified against the code we ship)
+
+`ubuntu-image snap --preseed` runs the expensive half of snapd's
+first boot at image build time:
+
+- It creates a chroot from the base snap (`image/preseed/preseed_linux.go`,
+  `prepareCore20Mountpoints`), loop-mounts the base and snapd snaps,
+  mounts tmpfs/proc/sysfs/devtmpfs/securityfs, bind-mounts the writable
+  tree and the prepared seed, and runs the seed's own snapd inside it
+  (`chroot <dir> /usr/lib/snapd/snapd`, `SNAPD_PRESEED=1`).
+- That run installs the seed snaps, generates the snapd state database,
+  writes systemd units and **compiles the AppArmor profiles with
+  `SkipKernelLoad`** (the same compile that dominates first-boot
+  seeding), and builds the kernel drivers tree.
+- It then tars the writable tree into
+  `system-seed/systems/<label>/preseed.tgz` (`createPreseedArtifact`)
+  and signs a `preseed` assertion describing it
+  (`systems/<label>/preseed`).
+
+No snap blobs are duplicated: the tarball holds generated state and
+caches (tens of MB), the snaps stay on the seed partition.
+
+At boot, snap-bootstrap sees `preseed.tgz` and unpacks it into
+ubuntu-data instead of running the seed change; the kernel drivers tree
+is skipped too (`needsKernelSetup ... && !preseed` in
+`cmd/snap-bootstrap/cmd_initramfs_mounts.go`). Note that UC26+ already
+installs and runs in the SAME boot, so preseed does not remove a reboot
+here - the "extra reboot removed in newer snapd" point does not apply to
+this project.
+
+Correctness notes:
+
+- The preseed assertion is verified at first boot against the model:
+  its brand/model/series/system-label must match and its authority-id
+  must be in `model.PreseedAuthority()` (defaults to the model brand-id).
+  Our `ci/account-key.assert` account-id IS the model brand-id, so the
+  project's existing `test` key can sign it - but the signing key must be
+  available to the build that runs preseed.
+- Preseeding works with `grade: dangerous` and unasserted snaps:
+  `asserts/preseed.go` permits omitting the snap id (revision defaults
+  to x1) and the preseed tests use a dangerous model. Unasserted snaps
+  are NOT a blocker by themselves.
+
+## The real blocker: local --snap inputs and preseed ordering
+
+A local `--snap` input is resolved against the Store by sha3-384 digest
+(`image.deriveInfoForLocalSnaps`), so a byte-identical upload makes the
+seed carry store assertions - see
+`20261201-store-assertions-deny-polkit-wedge-seeding.md`. Without
+preseed that is repaired AFTER ubuntu-image returns, by rewriting
+`options.yaml` in the built image with `tools/unassert-store-snaps.py`.
+
+Preseeding runs inside the same ubuntu-image invocation, i.e. before
+that repair, so with the stock builder it installs such a snap as
+asserted and applies the store declaration's policy at BUILD time. The
+observed failure (2026-12-08) is:
+
+    cannot preseed: installation denied by "dbus-a11y" slot rule of
+    interface "dbus"
+
+Splitting the build at a state-machine boundary does not work:
+`preseed` is not a ubuntu-image state at all
+(`--until=preseed` fails with "state preseed is not a valid state
+name"); it runs inside the `prepare_image` state, which calls
+`image.Prepare` with `Preseed: true` (see ubuntu-image
+`internal/statemachine/snap_states.go`). There is therefore no point
+between seed creation and preseed where the rewrite could run.
+
+Fix implemented (2026-12-08): `tools/preseed-builder/`. The problem is
+entirely in ubuntu-image's embedded copy of snapd's `image` package
+(ubuntu-image is a classic snap with snapd linked as a Go library; the
+host snapd, the `snap` CLI and the in-image core-desktop snapd fork are
+not involved). The builder clones a pinned ubuntu-image + snapd,
+applies a small patch adding `image.Options.KeepLocalSnapsUnasserted`
+(and a `--keep-local-snaps-unasserted` flag), and builds. build.sh
+passes that flag for `--preseed`, so local `--snap` inputs reach the
+seed as `unasserted` from the start - no repack, no post-build repair,
+no store dependency. Only `--preseed` needs this builder; normal builds
+keep using stock ubuntu-image.
+
+The long-term fix is upstream: snapd's `image` package should offer
+this option (and ubuntu-image expose it) so the pinned builder can be
+dropped. That gap is the same one recorded in the 2026-12-01 issue.
+
+## Root: what needs it, and how a developer can run preseed locally
+
+Preseed needs root for things that cannot be emulated in a user
+namespace: loop mounts of the base/snapd snaps, fresh sysfs/securityfs/
+devtmpfs mounts, and chroot. Verified empirically on this host: in
+`unshare -r`, tmpfs mounts but proc, sysfs, securityfs and loop mounts
+are all denied (AppArmor userns restrictions and the loop-device
+namespace), so a rootless preseed is not available without patching
+snapd's mount set.
+
+Decision: `--preseed` is opt-in and enabled for CI/release builds;
+normal local builds stay unprivileged. For local testing, build.sh runs
+the ubuntu-image call through ONE privileged command, a root-owned
+wrapper for `ubuntu-image snap ... --preseed` (`tools/ucd-preseed`),
+and prints installation instructions for a scoped, passwordless sudo
+grant on that wrapper only (never on ubuntu-image itself or on
+build.sh). The wrapper is narrow (fixed behaviour, one output-dir
+argument, the caller's HOME for the signing key, chowns the result
+back) but the grant is still root-equivalent: preseed executes the
+snapd binary from the seed as root, so anyone able to write the build
+inputs can obtain root. The message says so and points at a disposable
+VM/container as the safer option.
+
+## Implementation (2026-12-08)
+
+- `tools/preseed-builder/`:
+  - `pinned` fixes the ubuntu-image tag and the snapd commit it pins;
+  - `patches/` carries the two changes (snapd `image` package option,
+    ubuntu-image flag);
+  - `build.sh` shallow-clones both into `dev/preseed-builder/`
+    (gitignored, survives `rm -rf build`), applies the patches, builds
+    with the environment's Go caches, writes a stamp, and with
+    `--install` copies the binary root-owned to
+    `/usr/local/libexec/ubuntu-core-desktop/ubuntu-image`.
+  - Nothing machine-local is baked into the scripts: caches come from
+    the environment, the tree lives under the gitignored `dev/`.
+- `build.sh --preseed`:
+  - opt-in flag; requires the installed builder and fails fast (before
+    the long pre-image steps) with instructions when it is missing or
+    lacks the flag;
+  - passes `--preseed --keep-local-snaps-unasserted
+    --preseed-sign-key <key>`;
+  - requires either EUID 0 or a working privileged path: a passwordless
+    sudo grant on `/usr/local/sbin/ucd-preseed` (installed or repo
+    copy), or unconstrained passwordless sudo. When none exists it
+    FAILS with the scoped-sudo instructions rather than silently
+    producing an unpreprocessed image;
+  - the ubuntu-image call (and only that call) goes through
+    `tools/ucd-preseed <build-dir> snap ...`;
+  - the old guard remains: if a local snap still resolved to a store
+    revision, a preseeded build refuses unless
+    `--allow-store-asserted-snaps` is given (belt and braces for a
+    stale or wrong builder).
+- `tools/ucd-preseed`: the root-only wrapper. Executes the fixed
+  installed binary (PATH fallback for a stock builder), clean
+  environment, the invoking user's HOME for the preseed signing key,
+  and chowns the build directory back. It never accepts a binary path
+  argument (that would make the scoped grant root for any program).
+
+## Verification: time saved on a first boot (measured 2026-12-08)
+
+Final measurement, after the builder landed: both images built from
+identical inputs, **unmodified** local snaps (no repack, no
+`--allow-store-asserted-snaps`), same QEMU/KVM VM (8 GiB, 4 vCPU), each
+booted from a fresh copy, autologin user baked in. Guest-monotonic
+milestones plus wall clock from QEMU start:
+
+| milestone            | baseline (no preseed) | preseeded |
+|----------------------|----------------------:|----------:|
+| `snapd.seeded`       |              88.0 s  |   23.0 s  |
+| `gdm.service` active |              96.0 s  |   28.0 s  |
+| `graphical.target`   |              96.0 s  |   28.0 s  |
+| wall: qemu -> ssh    |              93.6 s  |   28.6 s  |
+| wall: qemu -> gdm    |             102.2 s  |   35.0 s  |
+
+First boot to GDM: ~102 s -> ~35 s wall clock (2.9x faster), and the
+seed itself 88 s -> 23 s. Earlier runs (including one where the two
+store-matched snaps were repacked by hand, before the builder existed)
+gave the same picture within a few seconds: baseline ~110-119 s to GDM,
+preseeded ~35-45 s.
+
+The preseeded seed is exactly the shape the repair tool used to
+manufacture, produced up front:
+
+    - name: geoclue
+      unasserted: geoclue_2.7.2-2ubuntu3.snap
+    - name: ubuntu-desktop-a11y
+      unasserted: ubuntu-desktop-a11y_20261130+gitd7c6bb8.snap
+
+`seed.manifest` shows `x1` for every local snap, no post-build repair
+ran, and the seed carries `systems/<label>/preseed.tgz` (12.6 MB) plus
+the signed `preseed` assertion. At boot the journal shows
+`apply preseed data` at ~5.8 s and the precompiled AppArmor profiles
+being *loaded* at ~11.9 s; no seed change runs.
+
+Caveats for this measurement:
+
+- AppArmor profiles were compiled against the BUILD host's kernel
+  features (the preseed log says "apparmor is enabled but some kernel
+  features are missing: network" on a 7.4-rc2 host while the image
+  ships pc-kernel 7.0.0). A release build must pass
+  `--apparmor-features-dir` taken from the target kernel (capture
+  `/sys/kernel/security/apparmor/features` on a VM running pc-kernel),
+  otherwise profiles are generated for the wrong ABI - in either
+  direction (fewer features = more restrictive than intended; more
+  features = profiles the target parser rejects).
+- The preseeded build ran with the model's `test` key signing the
+  preseed assertion; CI needs that key (or a `preseed-authority` in the
+  model).
+
+## Asserted-snap blocker (still open for the published path)
+
+The builder keeps *local* `--snap` inputs unasserted, which is what the
+dangerous pipeline needs. Images built from the signed/published model
+have no local `--snap` inputs: their snaps are asserted by design, and
+there the fork's base declaration still blocks `ubuntu-desktop-a11y`.
+
+Crucially, the a11y snap **is** in the store in the way that matters,
+even though it is not published: `GET /v2/snaps/info/ubuntu-desktop-a11y`
+404s, but the digest assertion and the declaration exist and are served
+to anonymous clients:
+
+    snap-revision 1, snap-id b2ougH5ZFBz1GeJfzOqvTDUVo4icdPn6
+    snap-size 79929344 (identical to our local build)
+    publisher LPZapuqAZz1LDcI5btXlI7FUz6v2S6TY8, uploaded 2026-12-01
+
+and the denial comes from a rule **we** added, not upstream
+(`297a9ead55`, 2026-11-19, `interfaces/builtin/dbus.go`):
+
+    deny-installation:
+      slot-attributes:
+        name: org\.a11y(\..*)?
+
+So this is a latent bug independent of preseed: as soon as the a11y snap
+is consumed asserted (publish/refresh), first boot wedges. The base
+declaration cannot express "deny except our snap" (a matching deny is
+checked first and there is no id negation, `interfaces/policy/policy.go`),
+so the options are:
+
+1. a snap-declaration slot rule from the store (a declaration rule
+   replaces the base rule for that snap) - forum store-requests;
+2. drop the deny and rely on `deny-connection` plus the build-time
+   `assert_single_a11y_bus_provider` check;
+3. keep the deny and never assert the snap (not viable for publishing).
+
+Precedent for the likely store answer: the plasma-desktop-session thread
+where reviewers told the KDE packagers to update the base declaration in
+their snapd fork instead of asking the store.
+
+## Reproducing / build-host notes
+
+- Build and install the preseed-capable ubuntu-image once:
+  `tools/preseed-builder/build.sh --install` (root-owned, one command;
+  clones pinned sources into `dev/preseed-builder/`, no machine-local
+  paths baked in).
+- Preseed the image with `build.sh --preseed` (add
+  `--preseed-sign-key` if the signer is not `$SNAP_SIGN_KEY`/`test`).
+  The output seed shows `x1` for every local snap and an `unasserted:`
+  entry in options.yaml; no post-build repair runs.
+- In a root-capable disposable environment (tested: a privileged LXD
+  container) the build runs the whole ubuntu-image call as root:
+  the base/snapd snaps are loop-mounted, so the container needs loop
+  device nodes and device-cgroup permission for them (`mknod /dev/loopN
+  b 7 N` plus an LXC device allow) - without that, preseed fails with
+  "failed to setup loop device".
+- Preseed building cost on this host: the same inputs built twice in
+  a row took 44.8 s without and 71.0 s with `--preseed`, i.e. ~26 s
+  extra per build, to save ~72 s on every first boot. On a CI runner
+  the AppArmor compile is the known slow part (20+ min in the
+  pathological case), so that cost moves from the boot gate into the
+  image build.
+
+## Open questions
+
+- Preseed signing key for CI: today CI builds from a pre-signed model
+  and holds no private key, but the preseed assertion is signed per
+  build. Either add the brand key as a secret, or add a
+  `preseed-authority` header to the model naming a key CI does hold
+  (the preseed-brand-id must still match the model brand).
+- AppArmor features: capture `/sys/kernel/security/apparmor/features`
+  from a VM running the image's own pc-kernel and pass it with
+  `--apparmor-features-dir`, then diff the preseeded profile set
+  against a first-boot-compiled one (see the caveat above).
+- CI/Workshop: whether the workflow's runner and a Workshop container
+  can loop-mount (they run as root, so likely; a privileged container
+  may still need loop nodes + device-cgroup permission, see above).
+- Build-time cost: quantify on a CI runner; here the preseeded build
+  adds ~26 s, but the runner's AppArmor compile is the known
+  20+ min pathological case. Preseeding does not make that cost go
+  away, it moves it from every boot into every image build.
+
+## Status (2026-12-08) and follow-ups
+
+Preseeding works and is measured on the dangerous/local pipeline with
+unmodified snaps. What remains before it becomes the CI/release default:
+
+- **CI**: add `tools/preseed-builder/build.sh --install` to the
+  preseed/release jobs (cache keyed by `tools/preseed-builder/pinned`),
+  pass `--preseed`, and drop the 30-minute SSH wait budget once the gate
+  consistently boots in ~35 s.
+- **preseed signing key**: the assertion is signed per build and CI
+  holds no private key today. Add the brand key as a secret, or add a
+  `preseed-authority` header to the model naming a key CI holds.
+- **`--apparmor-features-dir`**: capture from a target-kernel boot and
+  pass it; without it profiles are compiled for the build host's
+  AppArmor ABI.
+- **asserted/published path**: the fork's `org.a11y` deny still blocks
+  an asserted accessibility provider. Decide between the store
+  declaration request and dropping the deny (the search for a
+  fork-local "deny except us" is closed: not expressible).
+- **upstream**: snapd `image.Options` + ubuntu-image flag for the same
+  behaviour, so `tools/preseed-builder` can be retired.
+- On this host a preseeded image boots to GDM in ~35 s instead of
+  ~102 s; the build cost is ~26 s per build. Preseeding does not remove
+  the CI runner's AppArmor compile cost, it moves it from every boot
+  into every image build.
+
+## References
+
+- `20261125-apparmor-profile-setup-slow-single-threaded.md` (seeding cost,
+  preseed named as option 1)
+- `20261201-store-assertions-deny-polkit-wedge-seeding.md` (local snap
+  assertedness and the existing repair tool)
+- `20261127-seed-change-errors-then-parks-waiting-for-reboot.md` (why the
+  gate budgets 30 minutes and what it waits for)
+- `20261004-installer.md` (install/run in one boot; first boot after the
+  installer)
+- `20261123-simplify-image-build-workflow.md` (boot gate history)

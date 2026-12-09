@@ -218,6 +218,25 @@ Optional:
                               instead of the full apparent size (e.g.
                               ~2.3G of a 4.9G minimal image). Needs
                               bmaptool on the build host.
+  --preseed                   Preseed the image (ubuntu-image snap
+                              --preseed): run snapd's expensive first-boot
+                              work (AppArmor profile compilation, mount
+                              units, state database, kernel drivers tree)
+                              at build time instead of on the user's first
+                              boot. Needs root for the ubuntu-image call
+                              (loop mounts, sysfs/securityfs/devtmpfs and
+                              chroot) and the pinned builder from
+                              tools/preseed-builder (stock ubuntu-image
+                              asserts local snaps that match the store by
+                              digest, which breaks preseed). Off by
+                              default. See
+                              20261208-investigate-preseeding-first-boot.md.
+  --preseed-sign-key <name>   Key used to sign the preseed assertion
+                              (default: the model signing key, i.e.
+                              $SNAP_SIGN_KEY or "test"). The key must
+                              belong to the model brand: snapd requires
+                              its account in the model's preseed-authority
+                              (default: the brand account).
   --seed-size <size>          Override the gadget's ubuntu-seed declaration
                               for this build (e.g. 4000M). ubuntu-seed is
                               the only build-time partition besides BIOS
@@ -1401,6 +1420,8 @@ image_size="20G"
 seed_size=""
 minimal=0
 bmap=0
+preseed=0
+preseed_sign_key=""
 snaps_dir="snaps"
 build_snaps=1
 no_pkgproxy=0
@@ -1437,6 +1458,8 @@ while [[ $# -gt 0 ]]; do
         --no-pkgproxy) no_pkgproxy=1; shift ;;
         --minimal) minimal=1; shift ;;
         --bmap) bmap=1; shift ;;
+        --preseed) preseed=1; shift ;;
+        --preseed-sign-key) preseed_sign_key="$2"; shift 2 ;;
         --allow-store-asserted-snaps) allow_store_asserted_snaps=1; shift ;;
         --snap) extra_snaps+=("$2"); shift 2 ;;
         *)
@@ -1500,6 +1523,108 @@ else
     serial_console=ttyS0
 fi
 cmdline_extra="systemd.journald.forward_to_console=1 systemd.journald.max_level_console=err console=${serial_console},115200n8"
+
+# --preseed needs root for the ubuntu-image call (loop mounts of the base
+# and snapd snaps, sysfs/securityfs/devtmpfs, chroot -- none of which a
+# user namespace can do), so fail fast, before the long pre-image build
+# steps, when this account has no privileged path. See the message for
+# the scoped wrapper grant.
+#
+# It also needs a preseed-capable ubuntu-image: the stock one matches
+# every local --snap file against the store by digest, which seeds the
+# snap ASSERTED and makes preseed install it under the store's
+# declaration policy (that is what wedges or fails the build, see
+# 20261201-store-assertions-deny-polkit-wedge-seeding.md). The pinned
+# build under tools/preseed-builder/ passes --keep-local-snaps-unasserted.
+ucd_preseed_image=/usr/local/libexec/ubuntu-core-desktop/ubuntu-image
+ui_run=()
+if (( preseed == 1 )); then
+    if [[ ! -x ${ucd_preseed_image} ]]; then
+        cat >&2 <<EOF
+
+*** --preseed needs the preseed-capable ubuntu-image ***
+(${ucd_preseed_image} is not installed)
+
+Stock ubuntu-image resolves every local --snap file against the store by
+digest. A local snap whose bytes were ever uploaded is seeded ASSERTED,
+so preseed installs it under the store declaration's policy and fails
+(store state, not this repo, would decide whether the image builds).
+
+Install the pinned build (root-owned, one command):
+
+    tools/preseed-builder/build.sh --install
+
+It clones the pinned ubuntu-image + snapd sources into dev/preseed-builder/
+(gitignored), applies tools/preseed-builder/patches, builds, and installs
+${ucd_preseed_image}.
+
+Drop --preseed to build an image that seeds on first boot instead.
+
+EOF
+        exit 1
+    fi
+    if ! "${ucd_preseed_image}" snap --help 2>&1 \
+        | grep -q -- '--keep-local-snaps-unasserted'; then
+        cat >&2 <<EOF
+
+*** the installed ubuntu-image is not preseed-capable ***
+
+${ucd_preseed_image} does not accept --keep-local-snaps-unasserted.
+Rebuild it from the pinned sources:
+
+    tools/preseed-builder/build.sh --install --force
+
+EOF
+        exit 1
+    fi
+    ucd_preseed="$(cd "$(dirname "$0")" && pwd)/tools/ucd-preseed"
+    if (( EUID == 0 )); then
+        ui_run=("${ucd_preseed}")
+    elif sudo -n -l /usr/local/sbin/ucd-preseed > /dev/null 2>&1; then
+        ui_run=(sudo -n /usr/local/sbin/ucd-preseed)
+    elif sudo -n -l "${ucd_preseed}" > /dev/null 2>&1; then
+        ui_run=(sudo -n "${ucd_preseed}")
+    elif sudo -n true 2> /dev/null; then
+        # unconstrained sudo on this machine: still funnel through the
+        # wrapper so the signing HOME and the output ownership are handled
+        ui_run=(sudo -n "${ucd_preseed}")
+    else
+        cat >&2 <<EOF
+
+*** --preseed needs root, and this account has no privileged path ***
+
+Preseeding loop-mounts the base and snapd snaps, mounts sysfs,
+securityfs and devtmpfs, then chroots into the seed and runs THAT
+SEED'S snapd binary as root. None of that works without root (a user
+namespace cannot mount those filesystems), and it is the only reason
+the build needs it.
+
+To allow exactly this one command (and nothing else), on a machine you
+would give root to anyway:
+
+    sudo install -o root -g root -m 0755 tools/ucd-preseed \\
+        /usr/local/sbin/ucd-preseed
+    echo "\$USER ALL=(root) NOPASSWD: /usr/local/sbin/ucd-preseed" \\
+        | sudo tee /etc/sudoers.d/ucd-preseed
+    sudo chmod 0440 /etc/sudoers.d/ucd-preseed
+    sudo visudo -c
+
+Then re-run the same build. Read this first: the preseed chroot runs
+the snapd binary from the seed, so anyone who can write the build's
+inputs can run arbitrary code as root through this grant. That is
+acceptable on a disposable dev machine or VM; do not grant it on a
+shared host. (Never grant NOPASSWD on ubuntu-image itself or on
+build.sh - both take arbitrary arguments.)
+
+Preferred alternative that needs no root here: build in a disposable
+VM or container that already has root, then boot the image there.
+
+Drop --preseed to build an image that seeds on first boot instead.
+
+EOF
+        exit 1
+    fi
+fi
 
 case "${desktop}" in
     gnome)
@@ -2298,6 +2423,26 @@ for extra_snap in "${extra_snaps[@]:-}"; do
   [[ -n ${extra_snap} ]] && snap_args+=(--snap "${extra_snap}")
 done
 
+# --preseed. snapd has no separate "preseed" state to stop at (it runs
+# inside ubuntu-image's prepare_image state), so the whole ubuntu-image
+# call that carries --preseed needs root: it loop-mounts the base and
+# snapd snaps, mounts tmpfs/proc/sysfs/devtmpfs/securityfs and chroots
+# into the prepared seed. A user namespace does not help (proc, sysfs,
+# securityfs and loop mounts are all denied there), hence the root-only
+# tools/ucd-preseed wrapper instead of an unprivileged build.
+#
+# The preseed assertion is signed per build, with the model's own key by
+# default; snapd accepts it only if the signer's account is in the
+# model's preseed-authority list (default: the brand account).
+ui_preseed_args=()
+if (( preseed == 1 )); then
+    ui_preseed_args+=(
+        --preseed
+        --keep-local-snaps-unasserted
+        --preseed-sign-key "${preseed_sign_key:-${SNAP_PRESEED_SIGN_KEY:-${SNAP_SIGN_KEY:-test}}}"
+    )
+fi
+
 # Run ubuntu-image OUTSIDE the fakeroot session: build.sh re-execs itself
 # under fakeroot (above) so the unsquashfs -> edit -> mksquashfs hacks can
 # bake root-owned content into the gadget/custom-core snaps as an
@@ -2331,18 +2476,28 @@ done
 # retry a few times before giving up. Keep the proxy: it is what makes
 # repeated builds cheap.
 ui_log="${BUILD_DIR}/ubuntu-image.log"
+ui_cmd=(
+  snap -v
+  --assertion "${model_account_key}"
+  --validation=ignore
+  --output-dir "${BUILD_DIR}"
+  --image-size "${image_size}"
+  "${snap_args[@]}"
+  "${ui_preseed_args[@]}"
+  "${model_assert}"
+)
+if (( preseed == 1 )); then
+  # tools/ucd-preseed <output-dir> <ubuntu-image args...>
+  ui_cmd=("${ui_run[@]}" "${BUILD_DIR}" "${ui_cmd[@]}")
+else
+  ui_cmd=(ubuntu-image "${ui_cmd[@]}")
+fi
 attempt=1
 max_attempts=3
 while true; do
   set +e
   env -u FAKEROOTKEY -u LD_PRELOAD \
-    ubuntu-image snap -v \
-    --assertion "${model_account_key}" \
-    --validation=ignore \
-    --output-dir "${BUILD_DIR}" \
-    --image-size "${image_size}" \
-    "${snap_args[@]}" \
-    "${model_assert}" 2>&1 | tee "${ui_log}"
+    "${ui_cmd[@]}" 2>&1 | tee "${ui_log}"
   ui_status=${PIPESTATUS[0]}
   set -e
   if (( ui_status == 0 )); then
@@ -2409,7 +2564,33 @@ if [[ -f ${BUILD_DIR}/seed.manifest ]]; then
     done < "${BUILD_DIR}/seed.manifest"
 fi
 if (( ${#asserted_names[@]} > 0 )); then
-    if [[ ${allow_store_asserted_snaps} == 1 ]]; then
+    if (( preseed == 1 )); then
+        if [[ ${allow_store_asserted_snaps} == 1 ]]; then
+            echo "NOTE: preseeded image keeps store assertions for local snaps:"
+            printf '  %s\n' "${asserted_display[@]}"
+            echo "NOTE: preseed ran with those declarations' install policy."
+        else
+            cat >&2 <<EOF
+ERROR: a --preseed build cannot repair the seed afterwards.
+
+These local --snap inputs were matched to store revisions by digest:
+$(printf '  %s\n' "${asserted_display[@]}")
+
+Without preseed, build.sh rewrites systems/<label>/options.yaml back to
+"unasserted" AFTER ubuntu-image returns. With --preseed that is too
+late: the preseed state and assertion were generated from the asserted
+seed, and rewriting the seed afterwards leaves the two inconsistent.
+
+Options:
+  - build with --allow-store-asserted-snaps if the store declarations
+    grant everything these snaps need (their install policy applies);
+  - build without --preseed for now;
+  - fix it upstream: ubuntu-image should keep local --snap inputs
+    unasserted (see 20261201-store-assertions-deny-polkit-wedge-seeding.md).
+EOF
+            exit 1
+        fi
+    elif [[ ${allow_store_asserted_snaps} == 1 ]]; then
         echo "WARNING: keeping store assertions for local snaps:" >&2
         printf '  %s\n' "${asserted_display[@]}" >&2
         echo "WARNING: snapd applies those declarations' policy at first boot." >&2

@@ -1,0 +1,21 @@
+# Pinned inputs for the preseed-capable ubuntu-image builder.
+#
+# tools/preseed-builder/build.sh clones exactly these and applies the
+# patches in patches/. ubuntu-image pins snapd by commit; the snapd
+# patch only makes sense against the same tree, so both move together
+# when ubuntu-image is updated.
+#
+# Refresh procedure when moving to a newer ubuntu-image:
+#   1. set UBUNTU_IMAGE_TAG to the new release tag;
+#   2. read the snapd version from that tag's go.mod
+#      (grep 'github.com/snapcore/snapd' go.mod -> the commit after the
+#      date), set SNAPD_COMMIT to it;
+#   3. rebuild and re-apply the patches (git apply -3 or refresh them);
+#   4. run tools/preseed-builder/build.sh --force --install and check
+#      that the resulting binary accepts --keep-local-snaps-unasserted.
+#
+# Machine-local caches (GOCACHE/GOMODCACHE) are intentionally not set
+# here: the script uses whatever the environment provides.
+
+UBUNTU_IMAGE_TAG=3.10.10
+SNAPD_COMMIT=fa2fe8db73ef72ba295e5cd9001a34efcd30ce2a

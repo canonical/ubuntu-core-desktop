@@ -1,0 +1,76 @@
+#!/bin/sh
+# Run ubuntu-image as root for a preseeded build.
+#
+# Preseeding (ubuntu-image snap --preseed) is not a separate
+# ubuntu-image state: it runs inside the prepare_image state, which
+# loop-mounts the base and snapd snaps, mounts tmpfs/proc/sysfs/
+# devtmpfs/securityfs and chroots into the prepared seed to run that
+# seed's own snapd. None of that works without root -- in a user
+# namespace tmpfs mounts, but proc, sysfs, securityfs and loop mounts
+# are all denied -- so the whole ubuntu-image invocation that carries
+# --preseed is funnelled through this wrapper.
+#
+# Usage: ucd-preseed <output-dir> <ubuntu-image args...>
+#
+# The binary is fixed: /usr/local/libexec/ubuntu-core-desktop/ubuntu-image,
+# built by tools/preseed-builder/build.sh --install (a pinned ubuntu-image
+# with --keep-local-snaps-unasserted; the stock snap silently asserts local
+# snaps that match the Store by digest, which breaks preseed). When that
+# file is absent the stock `ubuntu-image` from PATH is used, which only
+# works for inputs that do not hit a store revision.
+#
+# The binary path is deliberately NOT an argument: the caller can choose
+# the output directory and the ubuntu-image flags, so accepting a binary
+# path here would turn this grant into root for any program.
+#
+# SECURITY: this is not a sandbox. The preseed chroot executes the
+# snapd binary taken from the seed, so anyone who can write the inputs
+# can run arbitrary code as root through this command. That makes the
+# grant root-equivalent: give it (passwordless) only to an account on a
+# machine you would give root to anyway, and prefer a disposable VM or
+# container for builds you do not trust. Install this file root-owned
+# before granting it:
+#
+#   sudo install -o root -g root -m 0755 tools/ucd-preseed \
+#       /usr/local/sbin/ucd-preseed
+#
+# The image and its siblings are created as root, so they are chowned
+# back to the invoking user at the end.
+set -eu
+
+[ "$#" -ge 2 ] || {
+    echo "usage: $0 <output-dir> <ubuntu-image args...>" >&2
+    exit 2
+}
+outdir=$1
+shift
+[ "$(id -u)" -eq 0 ] || {
+    echo "$0: must run as root (use sudo)" >&2
+    exit 2
+}
+[ -d "$outdir" ] || {
+    echo "$0: $outdir: not a directory" >&2
+    exit 2
+}
+
+# The preseed assertion is signed with the caller's snap keyring
+# (~/.snap/gnupg), exactly like a JSON model would be, so keep that HOME
+# instead of running with root's own. SNAPPY_FORCE_API_URL (pkgproxy) is
+# deliberately NOT forwarded: the env is reset for the privileged run.
+home=$(getent passwd "${SUDO_USER:-root}" | cut -d: -f6)
+[ -n "$home" ] || home=/root
+
+rc=0
+ubuntu_image=/usr/local/libexec/ubuntu-core-desktop/ubuntu-image
+if [[ ! -x ${ubuntu_image} ]]; then
+    ubuntu_image=ubuntu-image
+fi
+env -i \
+    PATH=/snap/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    HOME="$home" LANG=C.UTF-8 \
+    "$ubuntu_image" "$@" || rc=$?
+
+if [ -n "${SUDO_UID:-}" ] && [ -d "$outdir" ]; then
+    chown -R "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$outdir" || true
+fi
+exit "$rc"

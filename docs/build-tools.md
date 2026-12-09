@@ -256,6 +256,58 @@ core24 KDE reference build (different repo,
   size numbers, the `--minimal` post-build truncate flag, and
   device-serial-registration gate traps.
 
+## Preseeding: --preseed (first-boot time)
+
+- `--preseed` runs snapd's expensive first-boot work (AppArmor
+  profile compilation, state database, mount units, kernel drivers
+  tree) at image build time and stores it as
+  `systems/<label>/preseed.tgz` on ubuntu-seed (12.6 MB for the GNOME
+  image; the snap blobs are not duplicated). Measured on a fast KVM
+  host with the same inputs: first boot to GDM ~102 s -> ~35 s,
+  `snapd.seeded` 88 s -> 23 s; the build costs ~26 s more.
+- It needs root for the ubuntu-image call: preseed is NOT a
+  ubuntu-image state (it runs inside `prepare_image`) and it loop-
+  mounts the base/snapd snaps, mounts sysfs/securityfs/devtmpfs and
+  chroots. A user namespace cannot do those mounts, so there is no
+  rootless path. Without a privileged path `build.sh --preseed` fails
+  immediately and prints the scoped passwordless-sudo install for
+  `tools/ucd-preseed` (the root-only wrapper). That grant is
+  root-equivalent: preseed executes the seed's snapd as root, so only
+  use it on a disposable machine, or build in a VM/container that
+  already has root.
+- `--preseed` also requires a preseed-capable ubuntu-image, installed
+  root-owned at `/usr/local/libexec/ubuntu-core-desktop/ubuntu-image`
+  by `tools/preseed-builder/build.sh --install`. Stock ubuntu-image
+  matches every local `--snap` file against the Store by digest, so a
+  local snap whose bytes were ever uploaded is seeded ASSERTED and
+  preseed installs it under the store's declaration policy (that is
+  what wedged boots before). The pinned builder keeps local `--snap`
+  inputs unasserted (`--keep-local-snaps-unasserted`), so no repack and
+  no post-build seed repair are needed. Only `--preseed` needs the
+  builder; normal builds keep using stock ubuntu-image and the
+  post-build repair.
+- The builder clones pinned ubuntu-image + snapd sources into
+  `dev/preseed-builder/` (gitignored, survives `rm -rf build`), applies
+  `tools/preseed-builder/patches/`, and builds with the Go caches from
+  the environment (nothing machine-local is baked in). Update
+  `tools/preseed-builder/pinned` when moving to a newer ubuntu-image;
+  the headers of both files describe the refresh procedure.
+- `--apparmor-features-dir` is required for preseeded release images:
+  profiles are compiled against the BUILD host's kernel features
+  otherwise (the preseed log reports the mismatch). Capture
+  `/sys/kernel/security/apparmor/features` from a VM running the
+  image's pc-kernel.
+- The preseed assertion is signed per build with the model key
+  (`--preseed-sign-key`, default `$SNAP_SIGN_KEY`/`test`); it must
+  belong to the model brand. CI builds a pre-signed model and needs
+  the key as a secret (or a `preseed-authority` in the model).
+- Preseeding an image whose snaps are legitimately ASSERTED (the
+  signed/published model, not `--snap` inputs) still hits the fork's
+  base-declaration deny for `org.a11y.*` dbus slots: the
+  `ubuntu-desktop-a11y` store revision cannot be installed while that
+  rule stands. That is independent of the builder and tracked in
+  `20261208-investigate-preseeding-first-boot.md`.
+
 ## Image size: --image-size / --minimal / --bmap / --seed-size
 
 - `--image-size <size>` (default 20G) is only a suggestion to

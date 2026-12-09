@@ -1,0 +1,24 @@
+diff --git a/internal/commands/snap.go b/internal/commands/snap.go
+index cec373c..f9eb785 100644
+--- a/internal/commands/snap.go
++++ b/internal/commands/snap.go
+@@ -10,6 +10,7 @@ type SnapOpts struct {
+ 	DisableConsoleConf        bool           `long:"disable-console-conf" description:"Disable console-conf on the resulting image."`
+ 	FactoryImage              bool           `long:"factory-image" description:"Hint that the image is meant to boot in a device factory."`
+ 	Preseed                   bool           `long:"preseed" description:"Preseed the image (UC20 only)."`
++	KeepLocalSnapsUnasserted  bool           `long:"keep-local-snaps-unasserted" description:"Keep snaps passed with --snap as local files unasserted, even when an identical revision exists in the store"`
+ 	AppArmorKernelFeaturesDir string         `long:"apparmor-features-dir" description:"Optional path to apparmor kernel features directory"`
+ 	PreseedSignKey            string         `long:"preseed-sign-key" description:"Name of the key to use to sign preseed assertion, otherwise use the default key"`
+ 	Snaps                     []string       `long:"snap" description:"Install extra snaps. These are passed through to \"snap prepare-image\". The snap argument can include additional information about the channel and/or risk with the following syntax: <snap>=<channel|risk>" value-name:"SNAP"`
+diff --git a/internal/statemachine/snap_states.go b/internal/statemachine/snap_states.go
+index 1e81b0f..9474ff7 100644
+--- a/internal/statemachine/snap_states.go
++++ b/internal/statemachine/snap_states.go
+@@ -23,6 +23,7 @@ func (stateMachine *StateMachine) prepareImage() error {
+ 	imageOpts := &image.Options{
+ 		ModelFile:                 snapStateMachine.Args.ModelAssertion,
+ 		Preseed:                   snapStateMachine.Opts.Preseed,
++		KeepLocalSnapsUnasserted:  snapStateMachine.Opts.KeepLocalSnapsUnasserted,
+ 		PreseedSignKey:            snapStateMachine.Opts.PreseedSignKey,
+ 		AppArmorKernelFeaturesDir: snapStateMachine.Opts.AppArmorKernelFeaturesDir,
+ 		SysfsOverlay:              snapStateMachine.Opts.SysfsOverlay,

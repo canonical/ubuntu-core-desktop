@@ -1,0 +1,64 @@
+diff --git a/image/image_linux.go b/image/image_linux.go
+index 44f07f7e02..87c1bb7617 100644
+--- a/image/image_linux.go
++++ b/image/image_linux.go
+@@ -307,6 +307,7 @@ type imageSeeder struct {
+ 	customizations           *Customizations
+ 	architecture             string
+ 	allowSnapdKernelMismatch bool
++	keepLocalSnapsUnasserted bool
+ 
+ 	hasModes    bool
+ 	rootDir     string
+@@ -334,6 +335,7 @@ func newImageSeeder(tsto *tooling.ToolingStore, model *asserts.Model, opts *Opti
+ 		customizations:           &opts.Customizations,
+ 		architecture:             determineImageArchitecture(model, opts),
+ 		allowSnapdKernelMismatch: opts.AllowSnapdKernelMismatch,
++		keepLocalSnapsUnasserted: opts.KeepLocalSnapsUnasserted,
+ 
+ 		hasModes: model.Grade() != asserts.ModelGradeUnset,
+ 		model:    model,
+@@ -495,11 +497,20 @@ func (s *imageSeeder) deriveInfoForLocalSnaps(localCompsPaths []string, f seedwr
+ 	snaps := make(localSnapRefs)
+ 	for _, sn := range localSnaps {
+ 		assertedSnap := true
+-		si, aRefs, err := seedwriter.DeriveSideInfo(sn.Path, s.model, f, db)
+-		if err != nil {
+-			if !errors.Is(err, &asserts.NotFoundError{}) {
+-				return nil, err
++		var si *snap.SideInfo
++		var aRefs []*asserts.Ref
++		// Optionally skip the store lookup entirely: a local snap input
++		// then stays unasserted even if an identical revision was
++		// uploaded to the store (see Options.KeepLocalSnapsUnasserted).
++		if !s.keepLocalSnapsUnasserted {
++			si, aRefs, err = seedwriter.DeriveSideInfo(sn.Path, s.model, f, db)
++			if err != nil {
++				if !errors.Is(err, &asserts.NotFoundError{}) {
++					return nil, err
++				}
++				assertedSnap = false
+ 			}
++		} else {
+ 			assertedSnap = false
+ 		}
+ 
+diff --git a/image/options.go b/image/options.go
+index 65037426ad..b0cba6fc82 100644
+--- a/image/options.go
++++ b/image/options.go
+@@ -34,6 +34,14 @@ type Options struct {
+ 	// assertion (empty means the default key).
+ 	PreseedSignKey string
+ 
++	// KeepLocalSnapsUnasserted keeps snaps passed as local files in
++	// Snaps unasserted even when a byte-identical revision exists in the
++	// store. Without it, a local --snap input whose sha3-384 digest
++	// matches a store revision silently gains that revision's
++	// snap-declaration (and thus the store's declaration policy), which
++	// makes a build depend on unrelated store state.
++	KeepLocalSnapsUnasserted bool
++
+ 	// AppArmor kernel features directory to bind-mount when preseeding.
+ 	// If empty then the features from /sys/kernel/security/apparmor will be used.
+ 	// (only for UC20)
