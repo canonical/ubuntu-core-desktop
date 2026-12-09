@@ -263,6 +263,47 @@ Caveats for this measurement:
   preseed assertion; CI needs that key (or a `preseed-authority` in the
   model).
 
+## Re-measured after the preseeded-session fix (2026-12-09)
+
+The 2026-12-08 numbers above measured only as far as GDM. The preseeded
+session did not actually start then, so the real gain (and the real
+cost of the snapd fix) needed a re-measurement. Both images were built
+from identical inputs with the patched snapd (`2bd57036db`), in the
+same privileged LXD container, and booted with the same QEMU/KVM
+settings (4 GiB, 4 vCPU, `cache=unsafe`). Guest-monotonic milestones
+come from `systemctl show -p ActiveEnterTimestampMonotonic`,
+`/proc/<pid>/stat` and `loginctl show-session`.
+
+Build time (wall, `build.sh` only; store-snap fetch included):
+
+| build                  | runs                | median |
+|------------------------|---------------------|-------:|
+| baseline (no preseed)  | 46 s, 48 s          |  47 s  |
+| preseeded              | 84, 85, 87, 96 s    |  86 s  |
+
+So preseeding now costs ~39 s per build, up from ~26 s before the fix:
+the extra time is the preseed-time `setup-profiles` for the hook-free
+gadget connections (the fix that makes the session work).
+
+First boot (guest-monotonic, seconds since kernel start):
+
+| milestone            | baseline (no preseed) | preseeded | saving |
+|----------------------|----------------------:|----------:|-------:|
+| `snapd.seeded`       |                92.6 s |   18.7 s  | 73.9 s |
+| `gdm.service` active |               100.8 s |   26.6 s  | 74.2 s |
+| seat0 session        |               101.1 s |   26.8 s  | 74.3 s |
+| `gnome-shell` start  |               103.5 s |   29.0 s  | 74.5 s |
+
+Wall clock from QEMU start: ~109 s -> ~35 s to `gnome-shell`.
+
+Warm boot (second boot, both images already seeded): `gnome-shell`
+starts at ~8.0 s (baseline) and ~7.9 s (preseeded); preseeding makes no
+difference there, as expected.
+
+Net first-boot effect: ~39 s more build time buys ~74 s off the first
+boot to a working session, and the published image no longer shows a
+broken GDM-only boot.
+
 ## Asserted-snap blocker (still open for the published path)
 
 The builder keeps *local* `--snap` inputs unasserted, which is what the
@@ -436,9 +477,10 @@ unmodified snaps. What remains before it becomes the CI/release default:
   behaviour, so `tools/preseed-builder` can be retired; the two
   preseeding fixes are also upstream candidates.
 - On this host a preseeded image boots to a `gnome-shell` session on
-  `seat0` in ~25 s instead of ~102 s; the build cost is ~26 s per
-  build. Preseeding does not remove the CI runner's AppArmor compile
-  cost, it moves it from every boot into every image build.
+  `seat0` in ~29 s instead of ~103 s; the build cost is ~39 s per
+  build (re-measured after the session fix). Preseeding does not remove
+  the CI runner's AppArmor compile cost, it moves it from every boot
+  into every image build.
 
 ## References
 
