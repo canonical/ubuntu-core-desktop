@@ -100,7 +100,8 @@ jobs:
       - name: Enable KVM and install QEMU for the boot gate
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 ovmf
+          sudo apt-get install -y qemu-system-x86 ovmf \
+            busybox-static cpio binutils
           # Hosted runners expose /dev/kvm but only to the kvm group
           # (github.blog changelog 2024-04-02, "hardware accelerated
           # Android virtualization").
@@ -109,6 +110,78 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm || true
+
+      - name: Generate target-kernel AppArmor features
+        # Preseed compiles profiles for the image's kernel, not the
+        # runner's. Generate the ABI from the exact kernel snap the model
+        # resolves. No cache: the snap download is cheap on this runner
+        # and a moved channel can never leave stale features behind.
+        # --revision below pins the same revision into both images.
+        run: |
+          set -euo pipefail
+
+          read -r kernel_name kernel_channel < <(awk '
+            $1 == "name:" { name = $2 }
+            $1 == "default-channel:" { channel = $2 }
+            $1 == "type:" && $2 == "kernel" {
+              if (channel == "") channel = "latest/stable"
+              print name, channel
+              exit
+            }
+          ' ci/ubuntu-core-desktop-26-amd64-dangerous.model)
+          [ -n "${kernel_name:-}" ] || {
+            echo "no kernel snap in the model" >&2
+            exit 1
+          }
+          case "${kernel_channel}" in
+            */*) ;;
+            *) kernel_channel="latest/${kernel_channel}" ;;
+          esac
+
+          rm -rf "$RUNNER_TEMP/target-kernel" \
+            "$RUNNER_TEMP/apparmor-features"
+          mkdir -p "$RUNNER_TEMP/target-kernel"
+          snap download "$kernel_name" --channel="$kernel_channel" \
+            --target-directory "$RUNNER_TEMP/target-kernel"
+          kernel_snap=$(find "$RUNNER_TEMP/target-kernel" -maxdepth 1 \
+            -name '*.snap' -print -quit)
+          [ -n "$kernel_snap" ] || {
+            echo "kernel snap download failed" >&2
+            exit 1
+          }
+          revision=$(basename "$kernel_snap" .snap)
+          revision=${revision##*_}
+          [[ "$revision" =~ ^[0-9]+$ ]] || {
+            echo "cannot parse revision from $kernel_snap" >&2
+            exit 1
+          }
+
+          tools/kernel-apparmor-features.sh \
+            --kernel-snap "$kernel_snap" \
+            --output "$RUNNER_TEMP/apparmor-features"
+
+          # The kernel snap is ~370MB; the image build fetches its own
+          # copy by revision, so do not keep this one.
+          rm -rf "$RUNNER_TEMP/target-kernel"
+
+          aa="$RUNNER_TEMP/apparmor-features"
+          for d in caps domain file policy; do
+            [ -d "$aa/$d" ] || {
+              echo "AppArmor features missing $d/" >&2
+              exit 1
+            }
+          done
+          [ -s "$aa/domain/version" ] || {
+            echo "AppArmor features: empty domain/version" >&2
+            exit 1
+          }
+          echo "target kernel: ${kernel_name} ${revision} (${kernel_channel})"
+          echo "AppArmor domain ABI: $(cat "$aa/domain/version")"
+
+          {
+            echo "KERNEL_NAME=${kernel_name}"
+            echo "KERNEL_REVISION=${revision}"
+          } >> "$GITHUB_ENV"
 
       - name: Boot gate (asserts the GNOME session actually starts)
         # The published image has no credentials (first boot runs the
@@ -150,6 +223,8 @@ jobs:
             --user gate --password gate --autologin \
             --ssh-authorized-keys gate_key.pub \
             --build-dir gate-build \
+            --revision "${KERNEL_NAME}:${KERNEL_REVISION}" \
+            --apparmor-features-dir "$RUNNER_TEMP/apparmor-features" \
             --model ci/ubuntu-core-desktop-26-amd64-dangerous.model
 
           # Hosted runners have no GPU: virtio-vga without virgl, with the
@@ -356,6 +431,8 @@ jobs:
             --snap snaps/gnome-desktop-runtime.snap \
             --snap snaps/pipewire.snap \
             --snap snaps/ubuntu-desktop-init.snap \
+            --revision "${KERNEL_NAME}:${KERNEL_REVISION}" \
+            --apparmor-features-dir "$RUNNER_TEMP/apparmor-features" \
             --model ci/ubuntu-core-desktop-26-amd64-dangerous.model
 
       - name: Compress

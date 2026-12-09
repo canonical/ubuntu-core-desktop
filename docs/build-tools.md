@@ -264,7 +264,9 @@ core24 KDE reference build (different repo,
   `systems/<label>/preseed.tgz` on ubuntu-seed (12.6 MB for the GNOME
   image; the snap blobs are not duplicated). Measured on a fast KVM
   host with the same inputs: first boot to GDM ~102 s -> ~35 s,
-  `snapd.seeded` 88 s -> 23 s; the build costs ~26 s more.
+  `snapd.seeded` 88 s -> 23 s; the build costs ~26 s more. A
+  2026-12-09 run with target-kernel AppArmor features measured 28.7 s
+  to GDM and 16.5 s to `snapd.seeded`.
 - It needs root for the ubuntu-image call: preseed is NOT a
   ubuntu-image state (it runs inside `prepare_image`) and it loop-
   mounts the base/snapd snaps, mounts sysfs/securityfs/devtmpfs and
@@ -292,11 +294,33 @@ core24 KDE reference build (different repo,
   the environment (nothing machine-local is baked in). Update
   `tools/preseed-builder/pinned` when moving to a newer ubuntu-image;
   the headers of both files describe the refresh procedure.
-- `--apparmor-features-dir` is required for preseeded release images:
-  profiles are compiled against the BUILD host's kernel features
-  otherwise (the preseed log reports the mismatch). Capture
-  `/sys/kernel/security/apparmor/features` from a VM running the
-  image's pc-kernel.
+- `--apparmor-features-dir` is REQUIRED with `--preseed`; `build.sh`
+  fails immediately without it. Profiles are otherwise compiled
+  against the BUILD host's kernel features, which are not the image's
+  ABI (2026-12: pc-kernel 7.0 exposed 67 feature files including
+  `network_v9_skb`; a 7.4-rc2 host exposed 50 and lacked the
+  `network` marker).
+- Generate the directory from the same kernel snap the model resolves:
+
+      tools/kernel-apparmor-features.sh \
+          --kernel-snap pc-kernel_<rev>.snap \
+          --output /path/to/apparmor-features
+
+  The tool currently supports amd64 only. It extracts the UKI's
+  `.linux` section with `objcopy`, boots the target kernel under QEMU
+  (KVM when available, TCG otherwise; ~2 s with KVM) with a tiny
+  static-busybox initramfs, copies
+  `/sys/kernel/security/apparmor/features` to tmpfs first (securityfs
+  files report size 0, so tarring them directly stores empty files),
+  and sends the tree back over the serial console. Pass the same
+  revision to the build (`--revision pc-kernel:<rev>`) so the profiles
+  and the seeded kernel cannot diverge.
+- CI (GNOME amd64 for now) resolves the model's kernel snap and
+  channel, downloads that snap on every image run, generates the
+  features, and passes `--revision` plus `--apparmor-features-dir` to
+  both the boot-gate and published builds. Nothing is committed or
+  cached: the kernel revision and the text extraction tool are the
+  source of truth. KDE and arm64 wiring are follow-ups.
 - The preseed assertion is signed per build with the model key
   (`--preseed-sign-key`, default `$SNAP_SIGN_KEY`/`test`); it must
   belong to the model brand. CI builds a pre-signed model and needs

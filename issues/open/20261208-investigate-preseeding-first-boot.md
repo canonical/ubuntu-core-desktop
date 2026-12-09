@@ -138,12 +138,23 @@ VM/container as the safer option.
     `/usr/local/libexec/ubuntu-core-desktop/ubuntu-image`.
   - Nothing machine-local is baked into the scripts: caches come from
     the environment, the tree lives under the gitignored `dev/`.
+- `tools/kernel-apparmor-features.sh`: captures the target kernel's
+  AppArmor ABI instead of the build host's. It extracts the `.linux`
+  section from the kernel snap's UKI (`objcopy --dump-section`), boots
+  that kernel under QEMU with a tiny static-busybox initramfs, copies
+  `/sys/kernel/security/apparmor/features` to tmpfs (securityfs files
+  report size 0, so tarring them directly stores empty files), and
+  sends the tree back over the serial console. amd64 only for now.
 - `build.sh --preseed`:
   - opt-in flag; requires the installed builder and fails fast (before
     the long pre-image steps) with instructions when it is missing or
     lacks the flag;
+  - requires `--apparmor-features-dir` captured from the target kernel;
+    there is no host-ABI fallback. The error prints the
+    `snap download` + tool commands. `--revision <snap>:<rev>` pins the
+    kernel revision so the features and the seeded kernel match;
   - passes `--preseed --keep-local-snaps-unasserted
-    --preseed-sign-key <key>`;
+    --preseed-sign-key <key> --apparmor-features-dir <dir>`;
   - requires either EUID 0 or a working privileged path: a passwordless
     sudo grant on `/usr/local/sbin/ucd-preseed` (installed or repo
     copy), or unconstrained passwordless sudo. When none exists it
@@ -160,6 +171,36 @@ VM/container as the safer option.
   environment, the invoking user's HOME for the preseed signing key,
   and chowns the build directory back. It never accepts a binary path
   argument (that would make the scoped grant root for any program).
+- `.github/workflows/build-image.yaml` (GNOME amd64 only): parses the
+  model's kernel snap and `default-channel`, downloads that snap on
+  every run, generates the features, and passes
+  `--revision <name>:<rev>` plus `--apparmor-features-dir` to both the
+  boot-gate and published builds. Nothing is cached or committed; a
+  moved channel cannot leave stale features. KDE and arm64 wiring are
+  follow-ups.
+
+## Target-kernel AppArmor features (2026-12-09)
+
+The 2026-12-08 preseeded image compiled profiles against the BUILD
+host's AppArmor ABI. That is not a harmless mismatch: the target
+pc-kernel 7.0.0-44 exposes 67 feature files including `network_v9_skb`,
+`ipc` and `userns_create`, while this 7.4-rc2 host exposes 50 and
+lacks the `network` marker - exactly the preseed log's
+"some kernel features are missing: network".
+
+`tools/kernel-apparmor-features.sh` now captures the target ABI
+directly from the kernel snap. On this host it boots pc-kernel 3935
+(`26/stable`, amd64) in ~2.0 s with KVM and writes a 67-file directory
+with domain ABI 1.2 and policy versions v5-v9. The workflow generates
+it from the model's kernel revision on every image run; `build.sh`
+fails a `--preseed` build without it.
+
+A full preseed build with that directory and `--revision
+pc-kernel:3935` succeeded. The preseed log now says "all features are
+available" instead of "some kernel features are missing: network"; the
+image booted to GDM in 28.7 s with no new denial classes compared with
+the host-ABI run. The seed still shows `x1` for every local snap, a
+12.2 MB `preseed.tgz`, and `pc-kernel 3935`.
 
 ## Verification: time saved on a first boot (measured 2026-12-08)
 
@@ -183,6 +224,12 @@ store-matched snaps were repacked by hand, before the builder existed)
 gave the same picture within a few seconds: baseline ~110-119 s to GDM,
 preseeded ~35-45 s.
 
+Re-run on 2026-12-09 with target-kernel AppArmor features and the
+kernel pinned to pc-kernel 3935: 28.7 s wall to GDM, `snapd.seeded` at
+16.5 s, and no "kernel features are missing" warning (the preseed log
+reports "all features are available"). The preseeded profile set was
+loaded with no new denial classes versus the host-ABI run.
+
 The preseeded seed is exactly the shape the repair tool used to
 manufacture, produced up front:
 
@@ -199,15 +246,13 @@ being *loaded* at ~11.9 s; no seed change runs.
 
 Caveats for this measurement:
 
-- AppArmor profiles were compiled against the BUILD host's kernel
-  features (the preseed log says "apparmor is enabled but some kernel
-  features are missing: network" on a 7.4-rc2 host while the image
-  ships pc-kernel 7.0.0). A release build must pass
-  `--apparmor-features-dir` taken from the target kernel (capture
-  `/sys/kernel/security/apparmor/features` on a VM running pc-kernel),
-  otherwise profiles are generated for the wrong ABI - in either
-  direction (fewer features = more restrictive than intended; more
-  features = profiles the target parser rejects).
+- AppArmor profiles in the 2026-12-08 measurement were compiled
+  against the BUILD host's kernel features (the preseed log says
+  "apparmor is enabled but some kernel features are missing: network"
+  on a 7.4-rc2 host while the image ships pc-kernel 7.0.0). The
+  target-kernel capture tool landed on 2026-12-09; `build.sh --preseed`
+  now refuses to build without it. The 2026-12-09 re-run used the
+  generated directory and no longer warns (see above).
 - The preseeded build ran with the model's `test` key signing the
   preseed assertion; CI needs that key (or a `preseed-authority` in the
   model).
@@ -257,10 +302,20 @@ their snapd fork instead of asking the store.
   `tools/preseed-builder/build.sh --install` (root-owned, one command;
   clones pinned sources into `dev/preseed-builder/`, no machine-local
   paths baked in).
-- Preseed the image with `build.sh --preseed` (add
-  `--preseed-sign-key` if the signer is not `$SNAP_SIGN_KEY`/`test`).
-  The output seed shows `x1` for every local snap and an `unasserted:`
-  entry in options.yaml; no post-build repair runs.
+- Generate the target-kernel AppArmor features (once per kernel
+  revision):
+
+      snap download pc-kernel --channel=26/stable
+      tools/kernel-apparmor-features.sh \
+          --kernel-snap pc-kernel_<rev>.snap \
+          --output "$TMPDIR/apparmor-features"
+
+- Preseed the image with `build.sh --preseed
+  --apparmor-features-dir "$TMPDIR/apparmor-features"
+  --revision pc-kernel:<rev>` (add `--preseed-sign-key` if the signer
+  is not `$SNAP_SIGN_KEY`/`test`). The output seed shows `x1` for every
+  local snap and an `unasserted:` entry in options.yaml; no post-build
+  repair runs.
 - In a root-capable disposable environment (tested: a privileged LXD
   container) the build runs the whole ubuntu-image call as root:
   the base/snapd snaps are loop-mounted, so the container needs loop
@@ -281,10 +336,12 @@ their snapd fork instead of asking the store.
   build. Either add the brand key as a secret, or add a
   `preseed-authority` header to the model naming a key CI does hold
   (the preseed-brand-id must still match the model brand).
-- AppArmor features: capture `/sys/kernel/security/apparmor/features`
-  from a VM running the image's own pc-kernel and pass it with
-  `--apparmor-features-dir`, then diff the preseeded profile set
-  against a first-boot-compiled one (see the caveat above).
+- AppArmor profile-set diff: target features are now captured and
+  enforced, but still verify by diffing a preseeded profile set against
+  a first-boot-compiled one (see the caveat above).
+- KDE and arm64: only the GNOME amd64 workflow generates features so
+  far. The extraction tool is amd64-only; extend it and the same
+  workflow shape when preseed is enabled there.
 - CI/Workshop: whether the workflow's runner and a Workshop container
   can loop-mount (they run as root, so likely; a privileged container
   may still need loop nodes + device-cgroup permission, see above).
@@ -293,7 +350,7 @@ their snapd fork instead of asking the store.
   20+ min pathological case. Preseeding does not make that cost go
   away, it moves it from every boot into every image build.
 
-## Status (2026-12-08) and follow-ups
+## Status (2026-12-09) and follow-ups
 
 Preseeding works and is measured on the dangerous/local pipeline with
 unmodified snaps. What remains before it becomes the CI/release default:
@@ -305,9 +362,10 @@ unmodified snaps. What remains before it becomes the CI/release default:
 - **preseed signing key**: the assertion is signed per build and CI
   holds no private key today. Add the brand key as a secret, or add a
   `preseed-authority` header to the model naming a key CI holds.
-- **`--apparmor-features-dir`**: capture from a target-kernel boot and
-  pass it; without it profiles are compiled for the build host's
-  AppArmor ABI.
+- **`--apparmor-features-dir`**: implemented for GNOME amd64. The
+  workflow generates the directory from the model's kernel revision and
+  `build.sh --preseed` now fails without it. KDE/arm64 and the
+  profile-set diff remain follow-ups.
 - **asserted/published path**: the fork's `org.a11y` deny still blocks
   an asserted accessibility provider. Decide between the store
   declaration request and dropping the deny (the search for a

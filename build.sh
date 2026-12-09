@@ -237,6 +237,18 @@ Optional:
                               belong to the model brand: snapd requires
                               its account in the model's preseed-authority
                               (default: the brand account).
+  --apparmor-features-dir <dir>
+                              AppArmor kernel features directory captured
+                              from the target kernel. REQUIRED with
+                              --preseed: profiles are otherwise compiled
+                              against the build host's kernel ABI.
+                              Generate it with
+                              tools/kernel-apparmor-features.sh. Ignored
+                              without --preseed.
+  --revision <snap>:<rev>     Pin an asserted snap to a store revision
+                              (repeatable). CI uses this for pc-kernel so
+                              the target AppArmor features and the seeded
+                              kernel are the same revision.
   --seed-size <size>          Override the gadget's ubuntu-seed declaration
                               for this build (e.g. 4000M). ubuntu-seed is
                               the only build-time partition besides BIOS
@@ -1422,6 +1434,8 @@ minimal=0
 bmap=0
 preseed=0
 preseed_sign_key=""
+apparmor_features_dir=""
+snap_revisions=()
 snaps_dir="snaps"
 build_snaps=1
 no_pkgproxy=0
@@ -1460,6 +1474,8 @@ while [[ $# -gt 0 ]]; do
         --bmap) bmap=1; shift ;;
         --preseed) preseed=1; shift ;;
         --preseed-sign-key) preseed_sign_key="$2"; shift 2 ;;
+        --apparmor-features-dir) apparmor_features_dir="$2"; shift 2 ;;
+        --revision) snap_revisions+=("$2"); shift 2 ;;
         --allow-store-asserted-snaps) allow_store_asserted_snaps=1; shift ;;
         --snap) extra_snaps+=("$2"); shift 2 ;;
         *)
@@ -1523,6 +1539,81 @@ else
     serial_console=ttyS0
 fi
 cmdline_extra="systemd.journald.forward_to_console=1 systemd.journald.max_level_console=err console=${serial_console},115200n8"
+
+# Preseeding compiles AppArmor profiles for the image's kernel. The
+# build host's /sys/kernel/security/apparmor/features is not the target
+# kernel's ABI (the 2026-12 pc-kernel 7.0 had network_v9_skb and the
+# "network" marker; a 7.4-rc2 build host had neither), so a preseeded
+# build must be given a features directory captured from the target
+# kernel. tools/kernel-apparmor-features.sh generates one by booting the
+# kernel snap under QEMU.
+if [[ -n ${apparmor_features_dir} ]]; then
+    if [[ ! -d ${apparmor_features_dir} ]]; then
+        echo "ERROR: --apparmor-features-dir ${apparmor_features_dir}:" \
+            "not a directory" >&2
+        exit 1
+    fi
+    apparmor_features_dir=$(readlink -f "${apparmor_features_dir}")
+    for aa_dir in caps domain file policy; do
+        if [[ ! -d ${apparmor_features_dir}/${aa_dir} ]]; then
+            echo "ERROR: ${apparmor_features_dir} is missing ${aa_dir}/" >&2
+            echo "Generate it with tools/kernel-apparmor-features.sh." >&2
+            exit 1
+        fi
+    done
+    if [[ ! -s ${apparmor_features_dir}/domain/version ]]; then
+        echo "ERROR: ${apparmor_features_dir}/domain/version is empty" >&2
+        echo "The features directory was not captured correctly." >&2
+        exit 1
+    fi
+    if [[ ! -s ${apparmor_features_dir}/caps/mask ]]; then
+        echo "ERROR: ${apparmor_features_dir}/caps/mask is empty" >&2
+        echo "The features directory was not captured correctly." >&2
+        exit 1
+    fi
+fi
+
+for snap_revision in "${snap_revisions[@]:-}"; do
+    [[ -n ${snap_revision} ]] || continue
+    if [[ ! ${snap_revision} =~ ^[a-z0-9-]+:[0-9]+$ ]]; then
+        echo "ERROR: --revision '${snap_revision}' must be" \
+            "<snap>:<revision>" >&2
+        exit 1
+    fi
+done
+
+if (( preseed == 1 )) && [[ -z ${apparmor_features_dir} ]]; then
+    cat >&2 <<'EOF'
+
+*** --preseed needs --apparmor-features-dir ***
+
+Preseeding compiles AppArmor profiles for the image's kernel. Without
+this directory snapd reads the BUILD HOST's
+/sys/kernel/security/apparmor/features, so the profiles are generated
+for the wrong kernel ABI (2026-12: a 7.4-rc2 host lacked the target
+pc-kernel 7.0 "network" marker).
+
+Generate the directory from the kernel snap the model resolves:
+
+    snap download pc-kernel --channel=<model channel>
+    tools/kernel-apparmor-features.sh \
+        --kernel-snap pc-kernel_<rev>.snap \
+        --output /path/to/apparmor-features
+
+Then re-run the same build with:
+
+    --apparmor-features-dir /path/to/apparmor-features
+
+For a reproducible build, also pin the kernel revision from the snap
+filename:
+
+    --revision pc-kernel:<rev>
+
+Drop --preseed to build an image that seeds on first boot instead.
+
+EOF
+    exit 1
+fi
 
 # --preseed needs root for the ubuntu-image call (loop mounts of the base
 # and snapd snaps, sysfs/securityfs/devtmpfs, chroot -- none of which a
@@ -2442,6 +2533,15 @@ if (( preseed == 1 )); then
         --preseed-sign-key "${preseed_sign_key:-${SNAP_PRESEED_SIGN_KEY:-${SNAP_SIGN_KEY:-test}}}"
     )
 fi
+ui_revision_args=()
+for snap_revision in "${snap_revisions[@]:-}"; do
+    [[ -n ${snap_revision} ]] \
+        && ui_revision_args+=(--revision "${snap_revision}")
+done
+ui_features_args=()
+if [[ -n ${apparmor_features_dir} ]]; then
+    ui_features_args+=(--apparmor-features-dir "${apparmor_features_dir}")
+fi
 
 # Run ubuntu-image OUTSIDE the fakeroot session: build.sh re-execs itself
 # under fakeroot (above) so the unsquashfs -> edit -> mksquashfs hacks can
@@ -2476,6 +2576,12 @@ fi
 # retry a few times before giving up. Keep the proxy: it is what makes
 # repeated builds cheap.
 ui_log="${BUILD_DIR}/ubuntu-image.log"
+if (( ${#ui_revision_args[@]} > 0 )); then
+  echo "==> pinned snap revisions: ${snap_revisions[*]}"
+fi
+if [[ -n ${apparmor_features_dir} ]]; then
+  echo "==> target AppArmor features: ${apparmor_features_dir}"
+fi
 ui_cmd=(
   snap -v
   --assertion "${model_account_key}"
@@ -2483,6 +2589,8 @@ ui_cmd=(
   --output-dir "${BUILD_DIR}"
   --image-size "${image_size}"
   "${snap_args[@]}"
+  "${ui_revision_args[@]}"
+  "${ui_features_args[@]}"
   "${ui_preseed_args[@]}"
   "${model_assert}"
 )
