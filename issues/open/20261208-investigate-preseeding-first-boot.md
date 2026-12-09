@@ -183,7 +183,7 @@ VM/container as the safer option.
   `--preseed --preseed-sign-key test` when the key is present. Fork PRs
   do not receive secrets, so their gate builds stay non-preseeded;
   release builds fail early if the secret is missing. KDE and arm64
-  wiring are follow-ups.
+  are wired the same way (see the 2026-12-09 update below).
 
 ## Target-kernel AppArmor features (2026-12-09)
 
@@ -303,6 +303,45 @@ difference there, as expected.
 Net first-boot effect: ~39 s more build time buys ~74 s off the first
 boot to a working session, and the published image no longer shows a
 broken GDM-only boot.
+
+## KDE and arm64 preseeding (2026-12-09)
+
+Both are now wired:
+
+- **arm64 (GNOME)**: the `image-arm64` job installs the preseed builder
+  (separate arm64 Actions cache key), imports the key, checks loop
+  devices, generates features from the arm64 kernel snap, and passes
+  `--revision`, `--apparmor-features-dir` and `--preseed` to its build.
+  `tools/kernel-apparmor-features.sh` now supports amd64 and arm64: it
+  extracts the UKI `.linux` section (`objcopy`, or a PE-section parser
+  fallback), decompresses the arm64 zstd `zimg` payload, boots it with
+  `qemu-system-aarch64 -machine virt` (TCG; hosted arm64 runners have
+  no KVM) and reads securityfs. Verified locally on amd64 against arm64
+  pc-kernel 3964: 67 feature files, domain ABI 1.2.
+  The one-shot `boot-gate-arm64.yml` tier B now builds its key-variant
+  image with preseed and the features, so it validates the preseeded
+  wizard session; tier A's seed milestone also accepts the colored
+  `Finished ...snapd.seeded.service` line a preseeded boot prints.
+- **KDE**: `build-image-kde.yaml` now installs the preseed builder,
+  imports the key, checks loop devices, generates features from the
+  KDE model's kernel, and passes `--preseed` plus the features dir to
+  both the gate and published builds. The existing `plasmashell`/seat0
+  boot gate is the validation.
+
+Local KDE check: a preseeded `--desktop kde --user gate --autologin`
+image built with the patched snapd has all the
+`plasma-desktop-session` system connections (`systemd-user-control`,
+`systemd-user-environment`, `desktop-launch`, `login-session-*`, ...)
+marked `by-gadget`; the plasma session profile has 14
+`org.freedesktop.systemd1` rules; first boot reaches a `gate` session
+on `seat0` running `plasmashell` under
+`startplasma-wayland`/`kwin_wayland`. The remaining plasmashell/
+powerdevil D-Bus denials (UDisks2 `GetManagedObjects`, PolicyKit
+`Changed`) are pre-existing KDE interface gaps, not preseed-related.
+
+The arm64 image build and KDE preseed still need a CI run to validate
+the full path; the one-shot arm64 gate is dispatch-only because a TCG
+boot is slow.
 
 ## Asserted-snap blocker (still open for the published path)
 
@@ -433,9 +472,9 @@ The gate was correct to assert the session, not just GDM: the earlier
 - AppArmor profile-set diff: target features are now captured and
   enforced, but still verify by diffing a preseeded profile set against
   a first-boot-compiled one (see the caveat above).
-- KDE and arm64: only the GNOME amd64 workflow generates features so
-  far. The extraction tool is amd64-only; extend it and the same
-  workflow shape when preseed is enabled there.
+- KDE and arm64: implemented 2026-12-09. The one-shot arm64 gate is
+  still the only arm64 session validation, because per-push TCG boots
+  are too slow; consider a scheduled arm64 gate instead.
 - CI/Workshop: whether the workflow's runner and a Workshop container
   can loop-mount (they run as root, so likely; a privileged container
   may still need loop nodes + device-cgroup permission, see above).

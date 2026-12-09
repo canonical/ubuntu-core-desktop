@@ -235,7 +235,10 @@ jobs:
           declare -A pat=(
             [kernel]='EFI stub|GRUB|Booting Linux|Linux version [0-9]'
             [seed]='Snap Seeder|snapd\.seeded|Installing the system'
-            [seed_done]='Finished snapd\.seeded|Finished Snap Seeder|Seeding completed'
+            # "Finished .*snapd.seeded.service" also matches the colored
+            # "Finished <ESC>[...msnapd.seeded.service" line a preseeded
+            # image prints instead of running the initramfs seeder.
+            [seed_done]='Finished .*snapd\.seeded\.service|Finished Snap Seeder|Seeding completed'
             [graphical]='Reached target Graphical Interface'
             [gdm]='GNOME Display Manager'
             [wizard]='gnome-initial-setup'
@@ -349,7 +352,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y squashfs-tools dosfstools mtools \
-            fakeroot crudini zstd qemu-system-arm qemu-efi-aarch64
+            fakeroot crudini zstd qemu-system-arm qemu-efi-aarch64 \
+            busybox-static cpio binutils
           sudo snap install --classic ubuntu-image
           qemu-system-aarch64 --version
           code=""
@@ -377,6 +381,130 @@ jobs:
           df -h / /mnt
           sudo mkdir -p /mnt/ucd-bootgate /mnt/tmp /mnt/bootgate
           sudo chown -R "$USER": /mnt/ucd-bootgate /mnt/tmp /mnt/bootgate
+
+      - name: Set up Go for the preseed builder
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: false
+
+      - name: Restore cached preseed builder (arm64)
+        uses: actions/cache@v4
+        with:
+          path: |
+            dev/preseed-builder/bin
+            dev/preseed-builder/stamp
+          key: preseed-builder-arm64-${{ hashFiles('tools/preseed-builder/pinned', 'tools/preseed-builder/build.sh', 'tools/preseed-builder/patches/*.patch') }}
+
+      - name: Install preseed-capable ubuntu-image
+        run: tools/preseed-builder/build.sh --install
+
+      - name: Check preseed signing key
+        id: preseed-key
+        env:
+          PRESEED_SIGNING_KEY: ${{ secrets.PRESEED_SIGNING_KEY }}
+        run: |
+          if [ -n "${PRESEED_SIGNING_KEY:-}" ]; then
+            echo "enabled=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Require preseed signing key for the preseeded gate
+        if: steps.preseed-key.outputs.enabled != '1'
+        run: |
+          echo "::error::PRESEED_SIGNING_KEY is required for the preseeded arm64 gate" >&2
+          exit 1
+
+      - name: Import preseed signing key
+        env:
+          PRESEED_SIGNING_KEY: ${{ secrets.PRESEED_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.snap/gnupg"
+          chmod 700 "$HOME/.snap/gnupg"
+          printf '%s' "$PRESEED_SIGNING_KEY" \
+            | base64 -d > "$RUNNER_TEMP/preseed.sec"
+          gpg --homedir "$HOME/.snap/gnupg" --batch \
+            --import "$RUNNER_TEMP/preseed.sec"
+          rm -f "$RUNNER_TEMP/preseed.sec"
+          snap keys | awk '$1 == "test" { found = 1 } END { exit !found }'
+          touch "$RUNNER_TEMP/preseed-key-imported"
+
+      - name: Check loop devices for preseed
+        run: |
+          sudo modprobe loop || true
+          if ! losetup -f > /dev/null 2>&1; then
+            for n in $(seq 0 7); do
+              sudo mknod "/dev/loop$n" b 7 "$n" 2>/dev/null || true
+            done
+          fi
+          losetup -f
+
+      - name: Generate target-kernel AppArmor features
+        run: |
+          set -euo pipefail
+
+          read -r kernel_name kernel_channel < <(awk '
+            $1 == "name:" { name = $2 }
+            $1 == "default-channel:" { channel = $2 }
+            $1 == "type:" && $2 == "kernel" {
+              if (channel == "") channel = "latest/stable"
+              print name, channel
+              exit
+            }
+          ' ci/ubuntu-core-desktop-26-arm64-amd64-dangerous.model)
+          [ -n "${kernel_name:-}" ] || {
+            echo "no kernel snap in the model" >&2
+            exit 1
+          }
+          case "${kernel_channel}" in
+            */*) ;;
+            *) kernel_channel="latest/${kernel_channel}" ;;
+          esac
+
+          rm -rf /mnt/bootgate/target-kernel /mnt/bootgate/apparmor-features
+          mkdir -p /mnt/bootgate/target-kernel
+          snap download "$kernel_name" --channel="$kernel_channel" \
+            --target-directory /mnt/bootgate/target-kernel
+          kernel_snap=$(find /mnt/bootgate/target-kernel -maxdepth 1 \
+            -name '*.snap' -print -quit)
+          [ -n "$kernel_snap" ] || {
+            echo "kernel snap download failed" >&2
+            exit 1
+          }
+          revision=$(basename "$kernel_snap" .snap)
+          revision=${revision##*_}
+          [[ "$revision" =~ ^[0-9]+$ ]] || {
+            echo "cannot parse revision from $kernel_snap" >&2
+            exit 1
+          }
+
+          tools/kernel-apparmor-features.sh \
+            --kernel-snap "$kernel_snap" \
+            --arch arm64 \
+            --output /mnt/bootgate/apparmor-features
+
+          rm -rf /mnt/bootgate/target-kernel
+
+          aa=/mnt/bootgate/apparmor-features
+          for d in caps domain file policy; do
+            [ -d "$aa/$d" ] || {
+              echo "AppArmor features missing $d/" >&2
+              exit 1
+            }
+          done
+          [ -s "$aa/domain/version" ] || {
+            echo "AppArmor features: empty domain/version" >&2
+            exit 1
+          }
+          echo "target kernel: ${kernel_name} ${revision} (${kernel_channel})"
+          echo "AppArmor domain ABI: $(cat "$aa/domain/version")"
+
+          {
+            echo "KERNEL_NAME=${kernel_name}"
+            echo "KERNEL_REVISION=${revision}"
+          } >> "$GITHUB_ENV"
 
       - name: Download snap inputs (desktop-26-latest assets, arm64)
         # Verbatim snap set of the image-arm64 job: whatever it builds
@@ -448,7 +576,9 @@ jobs:
       - name: Build the key-variant image
         # Image-arm64 job's exact invocation plus --ssh-authorized-keys
         # (bakes root's authorized_keys + PermitRootLogin yes; the
-        # wizard path is untouched since no --user is passed).
+        # wizard path is untouched since no --user is passed) and the
+        # preseed flags, so this gate builds the same preseeded shape
+        # the published image has.
         run: |
           TMPDIR=/mnt/tmp ./build.sh \
             --desktop gnome \
@@ -468,6 +598,9 @@ jobs:
             --snap snaps/pipewire.snap \
             --snap snaps/ubuntu-desktop-init.snap \
             --model ci/ubuntu-core-desktop-26-arm64-amd64-dangerous.model \
+            --revision "${KERNEL_NAME}:${KERNEL_REVISION}" \
+            --apparmor-features-dir /mnt/bootgate/apparmor-features \
+            --preseed --preseed-sign-key test \
             --build-dir /mnt/ucd-bootgate
           ls -la /mnt/ucd-bootgate/pc.img
 

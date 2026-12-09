@@ -38,7 +38,10 @@
 # The output directory is what ubuntu-image wants for
 # --apparmor-features-dir (build.sh --preseed requires it).
 #
-# This currently supports amd64 only. It is intentionally unprivileged:
+# Supports amd64 and arm64 targets. The default target is the host
+# architecture; --arch allows inspecting a foreign kernel (for example
+# an arm64 kernel on an amd64 build host) as long as a matching static
+# busybox and QEMU are available. It is intentionally unprivileged:
 # QEMU runs as the caller, using KVM when /dev/kvm is writable and TCG
 # otherwise.
 #
@@ -46,10 +49,11 @@
 # -------
 #   --kernel-snap PATH  Kernel snap to boot (required).
 #   --output DIR        Directory to write the features tree to (required).
+#   --arch ARCH         Target architecture: amd64 or arm64 (default: host).
 #   --force             Replace an existing output directory.
 #   --keep-work         Keep the temporary extraction/initramfs/log dir.
 #   --timeout SECONDS   Boot timeout (default: 180).
-#   --qemu PATH         qemu-system-x86_64 binary to use.
+#   --qemu PATH         QEMU system binary to use.
 #   --busybox PATH      Static busybox binary to use.
 #   -h, --help          Show this help.
 #
@@ -62,16 +66,18 @@ die() {
 
 kernel_snap=""
 output=""
+target_arch=""
 force=0
 keep_work=0
 timeout=180
-qemu=${QEMU_SYSTEM_X86_64:-qemu-system-x86_64}
+qemu=""
 busybox=${BUSYBOX:-busybox}
 
 while (($# > 0)); do
     case "$1" in
         --kernel-snap) kernel_snap=${2:?--kernel-snap needs a path}; shift 2 ;;
         --output) output=${2:?--output needs a directory}; shift 2 ;;
+        --arch) target_arch=${2:?--arch needs amd64 or arm64}; shift 2 ;;
         --force) force=1; shift ;;
         --keep-work) keep_work=1; shift ;;
         --timeout) timeout=${2:?--timeout needs seconds}; shift 2 ;;
@@ -92,10 +98,26 @@ done
 [[ -f ${kernel_snap} ]] || die "${kernel_snap}: not a file"
 [[ ${timeout} =~ ^[1-9][0-9]*$ ]] || die "--timeout must be a positive integer"
 
-host_arch=$(dpkg --print-architecture 2>/dev/null || uname -m)
-case "${host_arch}" in
-    amd64|x86_64) ;;
-    *) die "this tool currently supports amd64 only (host is ${host_arch})" ;;
+if [[ -z ${target_arch} ]]; then
+    host_arch=$(dpkg --print-architecture 2>/dev/null || uname -m)
+    case "${host_arch}" in
+        amd64|x86_64) target_arch=amd64 ;;
+        arm64|aarch64) target_arch=arm64 ;;
+        *) die "unsupported host architecture ${host_arch}; pass --arch amd64|arm64" ;;
+    esac
+fi
+case "${target_arch}" in
+    amd64)
+        qemu=${qemu:-${QEMU_SYSTEM_X86_64:-qemu-system-x86_64}}
+        console=ttyS0
+        machine=(-machine q35)
+        ;;
+    arm64)
+        qemu=${qemu:-${QEMU_SYSTEM_AARCH64:-qemu-system-aarch64}}
+        console=ttyAMA0
+        machine=(-machine virt)
+        ;;
+    *) die "--arch must be amd64 or arm64 (got ${target_arch})" ;;
 esac
 
 if [[ -e ${output} ]] && ((force == 0)); then
@@ -111,9 +133,12 @@ require cpio "apt install cpio"
 require gzip "gzip"
 require timeout "coreutils"
 require file "file"
+if [[ ${target_arch} == arm64 ]]; then
+    require zstd "apt install zstd"
+fi
 
 qemu=$(command -v "${qemu}") \
-    || die "${qemu} is not executable (apt install qemu-system-x86)"
+    || die "${qemu} is not executable (apt install qemu-system-$([[ ${target_arch} == arm64 ]] && echo arm || echo x86))"
 busybox=$(command -v "${busybox}") \
     || die "${busybox} is not executable (apt install busybox-static)"
 [[ $(file -L "${busybox}") == *"statically linked"* ]] \
@@ -129,16 +154,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The kernel snap must match the host architecture: the initramfs
-# carries the host's busybox, and QEMU is the native system emulator.
+# The kernel snap must match the target architecture: the initramfs
+# carries a busybox for that architecture, and QEMU must be able to run
+# it.
 snap_yaml="${work}/meta-snap.yaml"
 unsquashfs -cat "${kernel_snap}" meta/snap.yaml > "${snap_yaml}" 2> /dev/null \
     || die "cannot read meta/snap.yaml from ${kernel_snap}"
 snap_arch=$(awk '
     /^architectures:/ { getline; sub(/^- /, ""); print; exit }
 ' "${snap_yaml}")
-[[ ${snap_arch} == amd64 ]] \
-    || die "${kernel_snap} is ${snap_arch:-unknown}, expected amd64"
+[[ ${snap_arch} == "${target_arch}" ]] \
+    || die "${kernel_snap} is ${snap_arch:-unknown}, expected ${target_arch}"
 
 # Extract the bootable kernel. kernel.efi is the UC26 layout; the raw
 # names keep the tool usable if the packaging changes.
@@ -157,15 +183,66 @@ done
 
 vmlinuz="${work}/vmlinuz"
 if [[ ${kernel_kind} == kernel.efi ]]; then
-    objcopy --dump-section ".linux=${vmlinuz}" \
-        "${work}/kernel.raw" 2> "${work}/objcopy.err" \
-        || die "cannot extract .linux from kernel.efi:" \
-            "$(cat "${work}/objcopy.err")"
+    if ! objcopy --dump-section ".linux=${vmlinuz}" \
+        "${work}/kernel.raw" 2> "${work}/objcopy.err"; then
+        # Some binutils packages lack the PE target for the kernel's
+        # architecture (notably an amd64 objcopy reading an arm64 UKI).
+        # Parse the PE section table directly instead.
+        python3 - "${work}/kernel.raw" ".linux" "${vmlinuz}" <<'PY' \
+            || die "cannot extract .linux from kernel.efi:" \
+                "$(cat "${work}/objcopy.err")"
+import struct
+import sys
+
+path, section, out = sys.argv[1], sys.argv[2], sys.argv[3]
+data = open(path, "rb").read()
+pe = struct.unpack_from("<I", data, 0x3C)[0]
+if data[pe:pe + 4] != b"PE\0\0":
+    sys.exit(1)
+coff = pe + 4
+nsec = struct.unpack_from("<H", data, coff + 2)[0]
+optsize = struct.unpack_from("<H", data, coff + 16)[0]
+sect = coff + 20 + optsize
+for i in range(nsec):
+    off = sect + i * 40
+    name = data[off:off + 8].rstrip(b"\0").decode(errors="replace")
+    if name != section:
+        continue
+    size, ptr = struct.unpack_from("<II", data, off + 16)
+    open(out, "wb").write(data[ptr:ptr + size])
+    sys.exit(0)
+sys.exit(1)
+PY
+    fi
     rm -f "${work}/kernel.raw"
 else
     mv "${work}/kernel.raw" "${vmlinuz}"
 fi
 [[ -s ${vmlinuz} ]] || die "extracted kernel is empty"
+
+# arm64 UC26 packs the kernel as a PE/EFI stub followed by a zstd
+# payload ("zimg" header, payload offset at bytes 8-11). Decompress it
+# before booting. zstd exits non-zero on the trailing signature after
+# the frame, so judge the output, not the exit status.
+if [[ ${target_arch} == arm64 ]] \
+    && [[ $(dd if="${vmlinuz}" bs=1 skip=4 count=4 2>/dev/null) == zimg ]]; then
+    payload_offset=$(od -An -tu4 -j8 -N4 "${vmlinuz}" | tr -d ' ')
+    [[ ${payload_offset} =~ ^[0-9]+$ ]] \
+        || die "cannot read the arm64 payload offset from ${vmlinuz}"
+    if ! tail -c +$((payload_offset + 1)) "${vmlinuz}" \
+        | zstd -d -c > "${work}/vmlinuz.raw" 2> "${work}/zstd.err"; then
+        # trailing signature after the zstd frame; verified below
+        :
+    fi
+    if [[ -s ${work}/vmlinuz.raw ]] \
+        && file -b "${work}/vmlinuz.raw" | grep -q 'Linux kernel'; then
+        mv "${work}/vmlinuz.raw" "${vmlinuz}"
+    else
+        die "cannot decompress the arm64 kernel payload:" \
+            "$(cat "${work}/zstd.err")"
+    fi
+fi
+
 file -b "${vmlinuz}" | grep -q 'Linux kernel' \
     || die "extracted image is not a Linux kernel: $(file -b "${vmlinuz}")"
 
@@ -180,6 +257,7 @@ cat > "${initrd_dir}/init" <<'INIT'
 #!/bin/busybox sh
 /bin/busybox --install -s /bin
 export PATH=/bin
+mkdir -p /proc /sys
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mkdir -p /sys/kernel/security /tmp/features
@@ -211,10 +289,10 @@ serial_log="${work}/serial.log"
 serial_clean="${work}/serial.clean"
 qemu_err="${work}/qemu.err"
 common_args=(
-    -nodefaults -machine q35 -m 1024 -smp 2
+    -nodefaults "${machine[@]}" -m 1024 -smp 2
     -kernel "${vmlinuz}"
     -initrd "${work}/initramfs.cpio.gz"
-    -append "console=ttyS0 loglevel=0 security=apparmor panic=1"
+    -append "console=${console} loglevel=0 security=apparmor panic=1"
     -display none
     -serial "file:${serial_log}"
     -no-reboot

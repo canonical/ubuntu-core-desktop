@@ -683,6 +683,153 @@ jobs:
           sudo apt-get install -y squashfs-tools dosfstools mtools fakeroot crudini zstd
           sudo snap install --classic ubuntu-image
 
+      - name: Set up Go for the preseed builder
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          # The builder's go.sum is in the cloned tree, not the repo.
+          cache: false
+
+      - name: Restore cached preseed builder (arm64)
+        uses: actions/cache@v4
+        with:
+          path: |
+            dev/preseed-builder/bin
+            dev/preseed-builder/stamp
+          # The builder binary is architecture-specific; keep the arm64
+          # cache separate from the amd64 job's.
+          key: preseed-builder-arm64-${{ hashFiles('tools/preseed-builder/pinned', 'tools/preseed-builder/build.sh', 'tools/preseed-builder/patches/*.patch') }}
+
+      - name: Install preseed-capable ubuntu-image
+        run: tools/preseed-builder/build.sh --install
+
+      - name: Check preseed signing key
+        id: preseed-key
+        env:
+          PRESEED_SIGNING_KEY: ${{ secrets.PRESEED_SIGNING_KEY }}
+        run: |
+          if [ -n "${PRESEED_SIGNING_KEY:-}" ]; then
+            echo "enabled=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Require preseed signing key for release builds
+        if: github.event_name != 'pull_request' && steps.preseed-key.outputs.enabled != '1'
+        run: |
+          echo "::error::PRESEED_SIGNING_KEY is required for release builds" >&2
+          exit 1
+
+      - name: Import preseed signing key
+        if: steps.preseed-key.outputs.enabled == '1'
+        env:
+          PRESEED_SIGNING_KEY: ${{ secrets.PRESEED_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.snap/gnupg"
+          chmod 700 "$HOME/.snap/gnupg"
+          printf '%s' "$PRESEED_SIGNING_KEY" \
+            | base64 -d > "$RUNNER_TEMP/preseed.sec"
+          gpg --homedir "$HOME/.snap/gnupg" --batch \
+            --import "$RUNNER_TEMP/preseed.sec"
+          rm -f "$RUNNER_TEMP/preseed.sec"
+          snap keys | awk '$1 == "test" { found = 1 } END { exit !found }'
+          touch "$RUNNER_TEMP/preseed-key-imported"
+
+      - name: Install QEMU and tools for AppArmor feature generation
+        # The feature extractor boots the target kernel with a tiny
+        # initramfs and reads securityfs. No KVM on hosted arm64 runners,
+        # so this runs under TCG.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            qemu-system-arm busybox-static cpio binutils zstd
+          qemu-system-aarch64 --version
+
+      - name: Check loop devices for preseed
+        # Preseeding loop-mounts the base and snapd snaps. Hosted
+        # runners normally have loop devices; create the nodes if the
+        # runner image ever stops providing them.
+        run: |
+          sudo modprobe loop || true
+          if ! losetup -f > /dev/null 2>&1; then
+            for n in $(seq 0 7); do
+              sudo mknod "/dev/loop$n" b 7 "$n" 2>/dev/null || true
+            done
+          fi
+          losetup -f
+
+      - name: Generate target-kernel AppArmor features
+        # Same as the amd64 job, for the arm64 kernel snap the arm64
+        # model resolves. --revision below pins the same revision into
+        # the image.
+        run: |
+          set -euo pipefail
+
+          read -r kernel_name kernel_channel < <(awk '
+            $1 == "name:" { name = $2 }
+            $1 == "default-channel:" { channel = $2 }
+            $1 == "type:" && $2 == "kernel" {
+              if (channel == "") channel = "latest/stable"
+              print name, channel
+              exit
+            }
+          ' ci/ubuntu-core-desktop-26-arm64-amd64-dangerous.model)
+          [ -n "${kernel_name:-}" ] || {
+            echo "no kernel snap in the model" >&2
+            exit 1
+          }
+          case "${kernel_channel}" in
+            */*) ;;
+            *) kernel_channel="latest/${kernel_channel}" ;;
+          esac
+
+          rm -rf "$RUNNER_TEMP/target-kernel" \
+            "$RUNNER_TEMP/apparmor-features"
+          mkdir -p "$RUNNER_TEMP/target-kernel"
+          snap download "$kernel_name" --channel="$kernel_channel" \
+            --target-directory "$RUNNER_TEMP/target-kernel"
+          kernel_snap=$(find "$RUNNER_TEMP/target-kernel" -maxdepth 1 \
+            -name '*.snap' -print -quit)
+          [ -n "$kernel_snap" ] || {
+            echo "kernel snap download failed" >&2
+            exit 1
+          }
+          revision=$(basename "$kernel_snap" .snap)
+          revision=${revision##*_}
+          [[ "$revision" =~ ^[0-9]+$ ]] || {
+            echo "cannot parse revision from $kernel_snap" >&2
+            exit 1
+          }
+
+          tools/kernel-apparmor-features.sh \
+            --kernel-snap "$kernel_snap" \
+            --arch arm64 \
+            --output "$RUNNER_TEMP/apparmor-features"
+
+          # The kernel snap is ~360MB; the image build fetches its own
+          # copy by revision, so do not keep this one.
+          rm -rf "$RUNNER_TEMP/target-kernel"
+
+          aa="$RUNNER_TEMP/apparmor-features"
+          for d in caps domain file policy; do
+            [ -d "$aa/$d" ] || {
+              echo "AppArmor features missing $d/" >&2
+              exit 1
+            }
+          done
+          [ -s "$aa/domain/version" ] || {
+            echo "AppArmor features: empty domain/version" >&2
+            exit 1
+          }
+          echo "target kernel: ${kernel_name} ${revision} (${kernel_channel})"
+          echo "AppArmor domain ABI: $(cat "$aa/domain/version")"
+
+          {
+            echo "KERNEL_NAME=${kernel_name}"
+            echo "KERNEL_REVISION=${revision}"
+          } >> "$GITHUB_ENV"
+
       - name: Build image
         # Same stanza as the amd64 job (including the sideloaded
         # ubuntu-desktop-init, now from its arm64 asset), plus --arch
@@ -693,6 +840,10 @@ jobs:
         # revisions via the model.
         run: |
           du --version | head -1
+          preseed_args=()
+          if [ -f "$RUNNER_TEMP/preseed-key-imported" ]; then
+            preseed_args=(--preseed --preseed-sign-key test)
+          fi
           TMPDIR=/mnt/tmp ./build.sh \
             --no-pkgproxy \
             --desktop gnome \
@@ -712,6 +863,9 @@ jobs:
             --snap snaps/pipewire.snap \
             --snap snaps/ubuntu-desktop-init.snap \
             --model ci/ubuntu-core-desktop-26-arm64-amd64-dangerous.model \
+            --revision "${KERNEL_NAME}:${KERNEL_REVISION}" \
+            --apparmor-features-dir "$RUNNER_TEMP/apparmor-features" \
+            "${preseed_args[@]}" \
             --build-dir /mnt/ucd-arm64-build
 
       - name: Compress

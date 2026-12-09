@@ -306,28 +306,33 @@ core24 KDE reference build (different repo,
           --kernel-snap pc-kernel_<rev>.snap \
           --output /path/to/apparmor-features
 
-  The tool currently supports amd64 only. It extracts the UKI's
-  `.linux` section with `objcopy`, boots the target kernel under QEMU
-  (KVM when available, TCG otherwise; ~2 s with KVM) with a tiny
-  static-busybox initramfs, copies
+  The tool supports amd64 and arm64 (default: the host architecture;
+  `--arch` selects a foreign target for testing). It extracts the UKI's
+  `.linux` section with `objcopy` (falling back to a PE-section parser
+  when binutils lacks the target), decompresses the arm64 zstd `zimg`
+  payload when present, boots the target kernel under QEMU (`-machine
+  q35` or `-machine virt`; KVM when available, TCG otherwise) with a
+  tiny static-busybox initramfs, copies
   `/sys/kernel/security/apparmor/features` to tmpfs first (securityfs
   files report size 0, so tarring them directly stores empty files),
   and sends the tree back over the serial console. Pass the same
   revision to the build (`--revision pc-kernel:<rev>`) so the profiles
   and the seeded kernel cannot diverge.
-- CI (GNOME amd64 for now) resolves the model's kernel snap and
-  channel, downloads that snap on every image run, generates the
-  features, and passes `--revision` plus `--apparmor-features-dir` to
-  both the boot-gate and published builds. The features directory is
+- CI (GNOME amd64/arm64 and KDE amd64) resolves the model's kernel
+  snap and channel, downloads that snap on every image run, generates
+  the features, and passes `--revision` plus `--apparmor-features-dir`
+  to both the boot-gate and published builds. The features directory is
   not committed or cached: the kernel revision and the text extraction
-  tool are the source of truth. The workflow also installs the pinned
+  tool are the source of truth. The workflows also install the pinned
   preseed builder (Go + cache keyed by `tools/preseed-builder/pinned`
-  and the patches), imports the `PRESEED_SIGNING_KEY` secret into the
-  runner's `~/.snap/gnupg`, and adds `--preseed --preseed-sign-key
+  and the patches; arm64 has its own cache key because the binary is
+  architecture-specific), import the `PRESEED_SIGNING_KEY` secret into
+  the runner's `~/.snap/gnupg`, and add `--preseed --preseed-sign-key
   test` when the key is present. Fork PRs do not receive secrets, so
   their gate builds stay non-preseeded; release builds fail early if
-  the secret is missing. The 30-minute gate budget is unchanged until
-  a preseeded gate run is green. KDE and arm64 wiring are follow-ups.
+  the secret is missing. The 30-minute gate budget stays for
+  non-preseeded PR builds (they still seed cold); the preseeded path is
+  much faster.
 - The preseed assertion is signed per build with the model key
   (`--preseed-sign-key`, default `$SNAP_SIGN_KEY`/`test`); it must
   belong to the model brand. CI builds a pre-signed model and imports

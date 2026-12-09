@@ -83,10 +83,137 @@ jobs:
           sudo apt-get install -y squashfs-tools dosfstools mtools fakeroot crudini zstd
           sudo snap install --classic ubuntu-image
 
+      - name: Set up Go for the preseed builder
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          # The builder's go.sum is in the cloned tree, not the repo.
+          cache: false
+
+      - name: Restore cached preseed builder
+        uses: actions/cache@v4
+        with:
+          path: |
+            dev/preseed-builder/bin
+            dev/preseed-builder/stamp
+          key: preseed-builder-${{ hashFiles('tools/preseed-builder/pinned', 'tools/preseed-builder/build.sh', 'tools/preseed-builder/patches/*.patch') }}
+
+      - name: Install preseed-capable ubuntu-image
+        run: tools/preseed-builder/build.sh --install
+
+      - name: Check preseed signing key
+        id: preseed-key
+        env:
+          PRESEED_SIGNING_KEY: ${{ secrets.PRESEED_SIGNING_KEY }}
+        run: |
+          if [ -n "${PRESEED_SIGNING_KEY:-}" ]; then
+            echo "enabled=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Require preseed signing key for release builds
+        if: github.event_name != 'pull_request' && steps.preseed-key.outputs.enabled != '1'
+        run: |
+          echo "::error::PRESEED_SIGNING_KEY is required for release builds" >&2
+          exit 1
+
+      - name: Import preseed signing key
+        if: steps.preseed-key.outputs.enabled == '1'
+        env:
+          PRESEED_SIGNING_KEY: ${{ secrets.PRESEED_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.snap/gnupg"
+          chmod 700 "$HOME/.snap/gnupg"
+          printf '%s' "$PRESEED_SIGNING_KEY" \
+            | base64 -d > "$RUNNER_TEMP/preseed.sec"
+          gpg --homedir "$HOME/.snap/gnupg" --batch \
+            --import "$RUNNER_TEMP/preseed.sec"
+          rm -f "$RUNNER_TEMP/preseed.sec"
+          snap keys | awk '$1 == "test" { found = 1 } END { exit !found }'
+          touch "$RUNNER_TEMP/preseed-key-imported"
+
+      - name: Check loop devices for preseed
+        run: |
+          sudo modprobe loop || true
+          if ! losetup -f > /dev/null 2>&1; then
+            for n in $(seq 0 7); do
+              sudo mknod "/dev/loop$n" b 7 "$n" 2>/dev/null || true
+            done
+          fi
+          losetup -f
+
+      - name: Generate target-kernel AppArmor features
+        run: |
+          set -euo pipefail
+
+          read -r kernel_name kernel_channel < <(awk '
+            $1 == "name:" { name = $2 }
+            $1 == "default-channel:" { channel = $2 }
+            $1 == "type:" && $2 == "kernel" {
+              if (channel == "") channel = "latest/stable"
+              print name, channel
+              exit
+            }
+          ' ci/ubuntu-core-desktop-kde-26-amd64-dangerous.model)
+          [ -n "${kernel_name:-}" ] || {
+            echo "no kernel snap in the model" >&2
+            exit 1
+          }
+          case "${kernel_channel}" in
+            */*) ;;
+            *) kernel_channel="latest/${kernel_channel}" ;;
+          esac
+
+          rm -rf "$RUNNER_TEMP/target-kernel" \
+            "$RUNNER_TEMP/apparmor-features"
+          mkdir -p "$RUNNER_TEMP/target-kernel"
+          snap download "$kernel_name" --channel="$kernel_channel" \
+            --target-directory "$RUNNER_TEMP/target-kernel"
+          kernel_snap=$(find "$RUNNER_TEMP/target-kernel" -maxdepth 1 \
+            -name '*.snap' -print -quit)
+          [ -n "$kernel_snap" ] || {
+            echo "kernel snap download failed" >&2
+            exit 1
+          }
+          revision=$(basename "$kernel_snap" .snap)
+          revision=${revision##*_}
+          [[ "$revision" =~ ^[0-9]+$ ]] || {
+            echo "cannot parse revision from $kernel_snap" >&2
+            exit 1
+          }
+
+          tools/kernel-apparmor-features.sh \
+            --kernel-snap "$kernel_snap" \
+            --output "$RUNNER_TEMP/apparmor-features"
+
+          rm -rf "$RUNNER_TEMP/target-kernel"
+
+          aa="$RUNNER_TEMP/apparmor-features"
+          for d in caps domain file policy; do
+            [ -d "$aa/$d" ] || {
+              echo "AppArmor features missing $d/" >&2
+              exit 1
+            }
+          done
+          [ -s "$aa/domain/version" ] || {
+            echo "AppArmor features: empty domain/version" >&2
+            exit 1
+          }
+          echo "target kernel: ${kernel_name} ${revision} (${kernel_channel})"
+          echo "AppArmor domain ABI: $(cat "$aa/domain/version")"
+
+          {
+            echo "KERNEL_NAME=${kernel_name}"
+            echo "KERNEL_REVISION=${revision}"
+          } >> "$GITHUB_ENV"
+
       - name: Enable KVM and install QEMU for the boot gate
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 ovmf
+          sudo apt-get install -y qemu-system-x86 ovmf \
+            busybox-static cpio binutils
           # Hosted runners expose /dev/kvm but only to the kvm group
           # (github.blog changelog 2024-04-02, "hardware accelerated
           # Android virtualization").
@@ -117,6 +244,11 @@ jobs:
           # correlated with it.
           df -h /
 
+          preseed_args=()
+          if [ -f "$RUNNER_TEMP/preseed-key-imported" ]; then
+            preseed_args=(--preseed --preseed-sign-key test)
+          fi
+
           ./build.sh \
             --no-pkgproxy \
             --desktop kde \
@@ -132,7 +264,10 @@ jobs:
             --user gate --password gate --autologin \
             --ssh-authorized-keys gate_key.pub \
             --build-dir gate-build \
-            --model ci/ubuntu-core-desktop-kde-26-amd64-dangerous.model
+            --model ci/ubuntu-core-desktop-kde-26-amd64-dangerous.model \
+            --revision "${KERNEL_NAME}:${KERNEL_REVISION}" \
+            --apparmor-features-dir "$RUNNER_TEMP/apparmor-features" \
+            "${preseed_args[@]}"
 
           # Hosted runners have no GPU: virtio-vga without virgl, with the
           # session compositor on llvmpipe. KVM when the runner exposes
@@ -322,6 +457,10 @@ jobs:
         # references none of them.
         run: |
           du --version | head -1
+          preseed_args=()
+          if [ -f "$RUNNER_TEMP/preseed-key-imported" ]; then
+            preseed_args=(--preseed --preseed-sign-key test)
+          fi
           ./build.sh \
             --no-pkgproxy \
             --desktop kde \
@@ -334,7 +473,10 @@ jobs:
             --snap snaps/ubuntu-desktop-init.snap \
             --kde-session-snap snaps/plasma-desktop-session.snap \
             --kde-plasma-snap snaps/plasma-core-desktop.snap \
-            --model ci/ubuntu-core-desktop-kde-26-amd64-dangerous.model
+            --model ci/ubuntu-core-desktop-kde-26-amd64-dangerous.model \
+            --revision "${KERNEL_NAME}:${KERNEL_REVISION}" \
+            --apparmor-features-dir "$RUNNER_TEMP/apparmor-features" \
+            "${preseed_args[@]}"
 
       - name: Compress
         id: compress
