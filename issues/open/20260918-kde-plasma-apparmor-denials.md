@@ -77,3 +77,21 @@ kde-internals.md describes the per-app-profile design these fixes
 follow. Treat this file's fix-approach analysis (complain-mode gap
 collection, then add rules) as the reusable methodology; do not treat
 these two services as working.
+
+## 2026-12-09 observation (preseeded KDE image)
+
+A locally built preseeded KDE image starts a working Plasma session
+(`plasmashell` on `seat0`), but two more D-Bus denials show up:
+
+- `snap.plasma-desktop-session.plasma-plasmashell` is denied
+  `org.freedesktop.DBus.ObjectManager.GetManagedObjects` on
+  `org.freedesktop.UDisks2` (system bus), so plasmashell logs "Failed to
+  fetch all devices"; the session continues.
+- `snap.plasma-desktop-session.plasma-powerdevil` is denied the
+  receive side of the `org.freedesktop.PolicyKit1.Authority` `Changed`
+  signal (system bus) — the same powerdevil confinement area as above.
+
+Both are pre-existing per-app profile/interface gaps, not caused by
+preseeding: the preseeded session profile has the same per-app policy
+as a first-boot-compiled one. They are not gated on by the KDE image
+gate; the gate only requires `plasmashell` and `seat0`.

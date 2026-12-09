@@ -136,3 +136,18 @@ Notes:
   the gate needs seeding to finish because GDM is ordered behind
   snapd.seeded (gdm-homedirs Requires=snapd.seeded, gdm Requires=
   gdm-homedirs). A 30 min seeding budget is the current workaround.
+
+## Status update (2026-12-09): preseed chosen and shipped
+
+Option 1 (preseed) is now the CI/release default for GNOME amd64,
+GNOME arm64 and KDE amd64 (`20261208-investigate-preseeding-first-boot.md`).
+Profile compilation and the seed change run at image build time, so the
+first boot no longer pays them: measured locally, `snapd.seeded` drops
+from ~92.6 s to ~18.7 s and the session arrives ~74 s earlier. The
+20+ min pathological compile still exists, but it is now a *build-time*
+cost (and the reason the preseeded build adds ~39 s here).
+
+What remains of this issue is the build-time cost and the unexplained
+runner spread (nested-VM CPU vs I/O); the first-boot flakiness this
+issue was opened for is gone. The profile-set diff between preseeded and
+first-boot-compiled sets is still a follow-up in the preseed issue.

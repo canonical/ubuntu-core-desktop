@@ -147,3 +147,12 @@ reported VM; an end-to-end first-boot run on a rebuilt image is
 still pending (it needs base + session snap + image, then the
 wizard). The Flutter teardown abort remains open (app-side,
 ubuntu-desktop-provision).
+
+## Update 2026-12-09: the seeding black screen is gone
+
+The image now preseeds (see
+`20261208-investigate-preseeding-first-boot.md`): snapd seeding and
+AppArmor compilation run at image build time, so first boot skips
+`snapd.seeded` (measured locally ~92.6 s -> ~18.7 s) and the
+black-screen-before-wizard window it caused. The other fixes in this
+issue are unaffected.

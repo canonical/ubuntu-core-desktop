@@ -140,11 +140,15 @@ VM/container as the safer option.
     the environment, the tree lives under the gitignored `dev/`.
 - `tools/kernel-apparmor-features.sh`: captures the target kernel's
   AppArmor ABI instead of the build host's. It extracts the `.linux`
-  section from the kernel snap's UKI (`objcopy --dump-section`), boots
+  section from the kernel snap's UKI (`objcopy --dump-section`, with a
+  PE-section parser fallback when binutils lacks the target), boots
   that kernel under QEMU with a tiny static-busybox initramfs, copies
   `/sys/kernel/security/apparmor/features` to tmpfs (securityfs files
   report size 0, so tarring them directly stores empty files), and
-  sends the tree back over the serial console. amd64 only for now.
+  sends the tree back over the serial console. Supports amd64 and
+  arm64 (`--arch`, default host): arm64 `.linux` is a zstd `zimg`
+  payload, decompressed before boot; the arm64 QEMU machine is
+  `virt` with `console=ttyAMA0`.
 - `build.sh --preseed`:
   - opt-in flag; requires the installed builder and fails fast (before
     the long pre-image steps) with instructions when it is missing or
@@ -171,19 +175,20 @@ VM/container as the safer option.
   environment, the invoking user's HOME for the preseed signing key,
   and chowns the build directory back. It never accepts a binary path
   argument (that would make the scoped grant root for any program).
-- `.github/workflows/build-image.yaml` (GNOME amd64 only): parses the
-  model's kernel snap and `default-channel`, downloads that snap on
-  every run, generates the features, and passes
+- `.github/workflows/build-image.yaml` (GNOME amd64 and arm64) and
+  `.github/workflows/build-image-kde.yaml` (KDE amd64): parse the
+  model's kernel snap and `default-channel`, download that snap on
+  every run, generate the features, and pass
   `--revision <name>:<rev>` plus `--apparmor-features-dir` to both the
   boot-gate and published builds. The features are not cached or
   committed; a moved channel cannot leave stale features. The same
-  workflow installs the pinned preseed builder (Go + Actions cache),
-  imports the `PRESEED_SIGNING_KEY` secret into the runner's
-  `~/.snap/gnupg`, checks loop devices, and adds
+  workflows install the pinned preseed builder (Go + Actions cache,
+  with a separate arm64 key because the binary is
+  architecture-specific), import the `PRESEED_SIGNING_KEY` secret into
+  the runner's `~/.snap/gnupg`, check loop devices, and add
   `--preseed --preseed-sign-key test` when the key is present. Fork PRs
   do not receive secrets, so their gate builds stay non-preseeded;
-  release builds fail early if the secret is missing. KDE and arm64
-  are wired the same way (see the 2026-12-09 update below).
+  release builds fail early if the secret is missing.
 
 ## Target-kernel AppArmor features (2026-12-09)
 
@@ -208,7 +213,18 @@ image booted to GDM in 28.7 s with no new denial classes compared with
 the host-ABI run. The seed still shows `x1` for every local snap, a
 12.2 MB `preseed.tgz`, and `pc-kernel 3935`.
 
+On 2026-12-09 the tool was extended to arm64 and verified against
+arm64 pc-kernel 3964 (`26/stable`): the UKI `.linux` is a zstd `zimg`
+payload (decompressed before boot), and the tool reports the same 67
+feature files, domain ABI 1.2 and policy versions v5-v9. The arm64
+image job now generates the directory natively on the
+`ubuntu-26.04-arm` runner (CI run `48403494421`).
+
 ## Verification: time saved on a first boot (measured 2026-12-08)
+
+These numbers measured only as far as GDM; the preseeded session did
+not actually start at the time. See "Re-measured after the preseeded
+session fix (2026-12-09)" below for the session-inclusive numbers.
 
 Final measurement, after the builder landed: both images built from
 identical inputs, **unmodified** local snaps (no repack, no
@@ -339,9 +355,13 @@ on `seat0` running `plasmashell` under
 powerdevil D-Bus denials (UDisks2 `GetManagedObjects`, PolicyKit
 `Changed`) are pre-existing KDE interface gaps, not preseed-related.
 
-The arm64 image build and KDE preseed still need a CI run to validate
-the full path; the one-shot arm64 gate is dispatch-only because a TCG
-boot is slow.
+The arm64 preseeded image built and published in CI (run
+`48403494421`); the KDE gate passed (`48410185310`, "autologin session
+running plasmashell") and the preseeded KDE image was published. The
+one-shot arm64 tier B gate (`48410222253`) builds and boots a
+preseeded key-variant image to validate the wizard session; it is
+dispatch-only because a TCG boot is slow, and it was still running
+when this note was written.
 
 ## Asserted-snap blocker (still open for the published path)
 
@@ -408,10 +428,11 @@ their snapd fork instead of asking the store.
   device nodes and device-cgroup permission for them (`mknod /dev/loopN
   b 7 N` plus an LXC device allow) - without that, preseed fails with
   "failed to setup loop device".
-- Preseed building cost on this host: the same inputs built twice in
-  a row took 44.8 s without and 71.0 s with `--preseed`, i.e. ~26 s
-  extra per build, to save ~72 s on every first boot. On a CI runner
-  the AppArmor compile is the known slow part (20+ min in the
+- Preseed building cost on this host: before the session fix the same
+  inputs took 44.8 s without and 71.0 s with `--preseed` (~26 s extra);
+  after the fix the re-measured medians are 47 s and 86 s (~39 s extra),
+  see "Re-measured after the preseeded-session fix" below. On a CI
+  runner the AppArmor compile is the known slow part (20+ min in the
   pathological case), so that cost moves from the boot gate into the
   image build.
 
@@ -478,36 +499,38 @@ The gate was correct to assert the session, not just GDM: the earlier
 - CI/Workshop: whether the workflow's runner and a Workshop container
   can loop-mount (they run as root, so likely; a privileged container
   may still need loop nodes + device-cgroup permission, see above).
-- Build-time cost: quantify on a CI runner; here the preseeded build
-  adds ~26 s, but the runner's AppArmor compile is the known
-  20+ min pathological case. Preseeding does not make that cost go
-  away, it moves it from every boot into every image build.
+- Build-time cost: quantified locally at ~39 s per build after the
+  session fix (47 s -> 86 s medians); on a CI runner the AppArmor
+  compile is the known 20+ min pathological case. Preseeding does not
+  make that cost go away, it moves it from every boot into every image
+  build.
 
 ## Status (2026-12-09) and follow-ups
 
-Preseeding works and is measured on the dangerous/local pipeline with
-unmodified snaps. What remains before it becomes the CI/release default:
+Preseeding is the CI/release default for all three published images
+(GNOME amd64, GNOME arm64, KDE amd64). What remains:
 
-- **CI**: wired in `.github/workflows/build-image.yaml` (GNOME amd64):
-  builder install, `PRESEED_SIGNING_KEY` import, conditional
-  `--preseed`, and loop-device preflight. It needs the
-  `PRESEED_SIGNING_KEY` secret before the next release build; fork PRs
-  intentionally stay non-preseeded. Once a preseeded gate run is green,
-  drop the 30-minute SSH wait budget.
-- **snapd fork**: the preseeded-session fixes (hook-free connections
+- **CI**: wired in `.github/workflows/build-image.yaml` (GNOME amd64
+  and arm64) and `.github/workflows/build-image-kde.yaml` (KDE amd64):
+  builder install (separate arm64 cache key), `PRESEED_SIGNING_KEY`
+  import, conditional `--preseed`, loop-device preflight and
+  target-kernel features. The secret is set; fork PRs intentionally
+  stay non-preseeded. The 30-minute SSH budget stays for those
+  cold-seeding PR builds; the preseeded path is much faster.
+- **snapd fork**: both preseeded-session fixes (hook-free connections
   during preseeding and the system mapper selection) are in
   `canonical/ubuntu-core-desktop-snapd` `desktop/26`, commit
-  `2bd57036db`. The image workflow consumes the `snapd.snap` asset from
-  the fork's `desktop-26-latest` release, so a new asset must be
-  published before re-running the image gate.
-- **preseed signing key**: the assertion is signed per build. Add the
-  `test` brand key to GitHub Actions as `PRESEED_SIGNING_KEY` (base64
-  of `gpg --export-secret-keys test`), or replace it with a dedicated
-  `preseed-authority` key later.
-- **`--apparmor-features-dir`**: implemented for GNOME amd64. The
-  workflow generates the directory from the model's kernel revision and
-  `build.sh --preseed` now fails without it. KDE/arm64 and the
-  profile-set diff remain follow-ups.
+  `2bd57036db`. The fork published the amd64/arm64 `snapd.snap` assets
+  and all three images use it.
+- **preseed signing key**: set as `PRESEED_SIGNING_KEY` (base64 of the
+  `test` brand key); a dedicated `preseed-authority` key would reduce
+  the blast radius later.
+- **`--apparmor-features-dir`**: implemented for GNOME amd64/arm64 and
+  KDE amd64; the tool supports both architectures. The profile-set diff
+  remains a follow-up.
+- **arm64 session gate**: the one-shot `boot-gate-arm64.yml` tier B now
+  builds a preseeded key-variant image and validates the wizard
+  session. Consider scheduling it; per-push TCG boots are too slow.
 - **asserted/published path**: the fork's `org.a11y` deny still blocks
   an asserted accessibility provider. Decide between the store
   declaration request and dropping the deny (the search for a

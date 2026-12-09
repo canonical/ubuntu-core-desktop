@@ -112,3 +112,15 @@ Every step must pass BOTH:
   snapd logs show no "ignoring missing" gadget-connection lines for
   plugs/slots that exist in the model, and no connection policy
   denials.
+
+## Update 2026-12-09: preseed now applies gadget connections correctly
+
+Preseeding is enabled for GNOME amd64/arm64 and KDE amd64. Two snapd
+bugs that silently dropped gadget connections at preseed time are fixed
+in the fork (`canonical/ubuntu-core-desktop-snapd` `desktop/26`
+`2bd57036db`): hook-free connections now run before `mark-preseeded`,
+and the `system:` slot nickname resolves to `snapd` during preseeding
+instead of `core`. The store-gadget migration does not need to work
+around either bug; its signed-model validation should now include the
+preseeded build (`build.sh --preseed`), where `snap connections <session
+snap>` must show the same connection set as the dangerous image.
