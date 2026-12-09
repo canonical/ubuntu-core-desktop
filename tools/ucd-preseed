@@ -65,9 +65,14 @@ ubuntu_image=/usr/local/libexec/ubuntu-core-desktop/ubuntu-image
 if [ ! -x "${ubuntu_image}" ]; then
     ubuntu_image=ubuntu-image
 fi
+# env -i drops SUDO_USER, and snapd's keypair manager would then look
+# at /root/.snap/gnupg instead of the invoking user's keyring. Point it
+# at the keyring explicitly; HOME alone is not enough (snapd resolves
+# the home directory from passwd, not from HOME).
 env -i \
     PATH=/snap/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     HOME="$home" LANG=C.UTF-8 \
+    SNAP_GNUPG_HOME="$home/.snap/gnupg" \
     "$ubuntu_image" "$@" || rc=$?
 
 if [ -n "${SUDO_UID:-}" ] && [ -d "$outdir" ]; then

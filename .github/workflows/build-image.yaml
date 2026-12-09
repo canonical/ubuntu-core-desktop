@@ -97,6 +97,55 @@ jobs:
           sudo apt-get install -y squashfs-tools dosfstools mtools fakeroot crudini zstd
           sudo snap install --classic ubuntu-image
 
+      - name: Set up Go for the preseed builder
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+
+      - name: Restore cached preseed builder
+        uses: actions/cache@v4
+        with:
+          path: |
+            dev/preseed-builder/bin
+            dev/preseed-builder/stamp
+          key: preseed-builder-${{ hashFiles('tools/preseed-builder/pinned', 'tools/preseed-builder/build.sh', 'tools/preseed-builder/patches/*.patch') }}
+
+      - name: Install preseed-capable ubuntu-image
+        run: tools/preseed-builder/build.sh --install
+
+      - name: Check preseed signing key
+        id: preseed-key
+        env:
+          PRESEED_SIGNING_KEY: ${{ secrets.PRESEED_SIGNING_KEY }}
+        run: |
+          if [ -n "${PRESEED_SIGNING_KEY:-}" ]; then
+            echo "enabled=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Require preseed signing key for release builds
+        if: github.event_name != 'pull_request' && steps.preseed-key.outputs.enabled != '1'
+        run: |
+          echo "::error::PRESEED_SIGNING_KEY is required for release builds" >&2
+          exit 1
+
+      - name: Import preseed signing key
+        if: steps.preseed-key.outputs.enabled == '1'
+        env:
+          PRESEED_SIGNING_KEY: ${{ secrets.PRESEED_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.snap/gnupg"
+          chmod 700 "$HOME/.snap/gnupg"
+          printf '%s' "$PRESEED_SIGNING_KEY" \
+            | base64 -d > "$RUNNER_TEMP/preseed.sec"
+          gpg --homedir "$HOME/.snap/gnupg" --batch \
+            --import "$RUNNER_TEMP/preseed.sec"
+          rm -f "$RUNNER_TEMP/preseed.sec"
+          snap keys | awk '$1 == "test" { found = 1 } END { exit !found }'
+          touch "$RUNNER_TEMP/preseed-key-imported"
+
       - name: Enable KVM and install QEMU for the boot gate
         run: |
           sudo apt-get update
@@ -110,6 +159,19 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm || true
+
+      - name: Check loop devices for preseed
+        # Preseeding loop-mounts the base and snapd snaps. Hosted
+        # runners normally have loop devices; create the nodes if the
+        # runner image ever stops providing them.
+        run: |
+          sudo modprobe loop || true
+          if ! losetup -f > /dev/null 2>&1; then
+            for n in $(seq 0 7); do
+              sudo mknod "/dev/loop$n" b 7 "$n" 2>/dev/null || true
+            done
+          fi
+          losetup -f
 
       - name: Generate target-kernel AppArmor features
         # Preseed compiles profiles for the image's kernel, not the
@@ -196,6 +258,11 @@ jobs:
         run: |
           set -euo pipefail
 
+          preseed_args=()
+          if [ -f "$RUNNER_TEMP/preseed-key-imported" ]; then
+            preseed_args=(--preseed --preseed-sign-key test)
+          fi
+
           ssh-keygen -q -t ed25519 -N '' -f gate_key
 
           # The runner's disk is small (14G) and snap seeding writes several
@@ -225,6 +292,7 @@ jobs:
             --build-dir gate-build \
             --revision "${KERNEL_NAME}:${KERNEL_REVISION}" \
             --apparmor-features-dir "$RUNNER_TEMP/apparmor-features" \
+            "${preseed_args[@]}" \
             --model ci/ubuntu-core-desktop-26-amd64-dangerous.model
 
           # Hosted runners have no GPU: virtio-vga without virgl, with the
@@ -413,6 +481,11 @@ jobs:
         # to their slots resolve at seed time. udisks2/upower remain
         # store snaps pulled in via the model.
         run: |
+          set -euo pipefail
+          preseed_args=()
+          if [ -f "$RUNNER_TEMP/preseed-key-imported" ]; then
+            preseed_args=(--preseed --preseed-sign-key test)
+          fi
           du --version | head -1
           ./build.sh \
             --no-pkgproxy \
@@ -433,6 +506,7 @@ jobs:
             --snap snaps/ubuntu-desktop-init.snap \
             --revision "${KERNEL_NAME}:${KERNEL_REVISION}" \
             --apparmor-features-dir "$RUNNER_TEMP/apparmor-features" \
+            "${preseed_args[@]}" \
             --model ci/ubuntu-core-desktop-26-amd64-dangerous.model
 
       - name: Compress
@@ -497,7 +571,7 @@ jobs:
             -R "$GITHUB_REPOSITORY" --clobber
           gh release edit "$tag" -R "$GITHUB_REPOSITORY" --latest \
             --title "Ubuntu Core Desktop 26 GNOME (dangerous) - ${day}" \
-            --notes "Rolling developer preview, replaced by every green build on desktop/26. Signed with an individual's registered test key; snaps are unasserted and can never be refreshed; no credentials are baked in (first boot runs the ubuntu-desktop-init wizard). See manifest.txt for the source commit and the snap versions in this image. Decompress with: \`zstd -T0 -d --sparse ubuntu-core-desktop-gnome.img.zst -o pc.img\` (the --sparse flag is required or the output allocates the full ~20G). Boot with virt-install or qemu per README.md."
+            --notes "Rolling developer preview, replaced by every green build on desktop/26. Preseeded: snapd seeding runs at image build time, so first boot skips the profile-compilation phase. Signed with an individual's registered test key; snaps are unasserted and can never be refreshed; no credentials are baked in (first boot runs the ubuntu-desktop-init wizard). See manifest.txt for the source commit and the snap versions in this image. Decompress with: \`zstd -T0 -d --sparse ubuntu-core-desktop-gnome.img.zst -o pc.img\` (the --sparse flag is required or the output allocates the full ~20G). Boot with virt-install or qemu per README.md."
 
   image-arm64:
     # The arm64 counterpart of the `image` job: same flow, arm64 runner,

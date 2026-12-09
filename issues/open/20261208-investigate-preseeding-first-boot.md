@@ -175,9 +175,15 @@ VM/container as the safer option.
   model's kernel snap and `default-channel`, downloads that snap on
   every run, generates the features, and passes
   `--revision <name>:<rev>` plus `--apparmor-features-dir` to both the
-  boot-gate and published builds. Nothing is cached or committed; a
-  moved channel cannot leave stale features. KDE and arm64 wiring are
-  follow-ups.
+  boot-gate and published builds. The features are not cached or
+  committed; a moved channel cannot leave stale features. The same
+  workflow installs the pinned preseed builder (Go + Actions cache),
+  imports the `PRESEED_SIGNING_KEY` secret into the runner's
+  `~/.snap/gnupg`, checks loop devices, and adds
+  `--preseed --preseed-sign-key test` when the key is present. Fork PRs
+  do not receive secrets, so their gate builds stay non-preseeded;
+  release builds fail early if the secret is missing. KDE and arm64
+  wiring are follow-ups.
 
 ## Target-kernel AppArmor features (2026-12-09)
 
@@ -331,11 +337,11 @@ their snapd fork instead of asking the store.
 
 ## Open questions
 
-- Preseed signing key for CI: today CI builds from a pre-signed model
-  and holds no private key, but the preseed assertion is signed per
-  build. Either add the brand key as a secret, or add a
-  `preseed-authority` header to the model naming a key CI does hold
-  (the preseed-brand-id must still match the model brand).
+- Preseed signing key for CI: the workflow expects the `test` brand key
+  in `PRESEED_SIGNING_KEY`. Fork PRs cannot receive it, so their gate
+  builds stay non-preseeded. A dedicated `preseed-authority` key would
+  reduce the blast radius; it needs its account-key assertion in the
+  seed and a re-signed model.
 - AppArmor profile-set diff: target features are now captured and
   enforced, but still verify by diffing a preseeded profile set against
   a first-boot-compiled one (see the caveat above).
@@ -355,13 +361,16 @@ their snapd fork instead of asking the store.
 Preseeding works and is measured on the dangerous/local pipeline with
 unmodified snaps. What remains before it becomes the CI/release default:
 
-- **CI**: add `tools/preseed-builder/build.sh --install` to the
-  preseed/release jobs (cache keyed by `tools/preseed-builder/pinned`),
-  pass `--preseed`, and drop the 30-minute SSH wait budget once the gate
-  consistently boots in ~35 s.
-- **preseed signing key**: the assertion is signed per build and CI
-  holds no private key today. Add the brand key as a secret, or add a
-  `preseed-authority` header to the model naming a key CI holds.
+- **CI**: wired in `.github/workflows/build-image.yaml` (GNOME amd64):
+  builder install, `PRESEED_SIGNING_KEY` import, conditional
+  `--preseed`, and loop-device preflight. It needs the
+  `PRESEED_SIGNING_KEY` secret before the next release build; fork PRs
+  intentionally stay non-preseeded. Once a preseeded gate run is green,
+  drop the 30-minute SSH wait budget.
+- **preseed signing key**: the assertion is signed per build. Add the
+  `test` brand key to GitHub Actions as `PRESEED_SIGNING_KEY` (base64
+  of `gpg --export-secret-keys test`), or replace it with a dedicated
+  `preseed-authority` key later.
 - **`--apparmor-features-dir`**: implemented for GNOME amd64. The
   workflow generates the directory from the model's kernel revision and
   `build.sh --preseed` now fails without it. KDE/arm64 and the

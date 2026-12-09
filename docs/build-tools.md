@@ -318,13 +318,21 @@ core24 KDE reference build (different repo,
 - CI (GNOME amd64 for now) resolves the model's kernel snap and
   channel, downloads that snap on every image run, generates the
   features, and passes `--revision` plus `--apparmor-features-dir` to
-  both the boot-gate and published builds. Nothing is committed or
-  cached: the kernel revision and the text extraction tool are the
-  source of truth. KDE and arm64 wiring are follow-ups.
+  both the boot-gate and published builds. The features directory is
+  not committed or cached: the kernel revision and the text extraction
+  tool are the source of truth. The workflow also installs the pinned
+  preseed builder (Go + cache keyed by `tools/preseed-builder/pinned`
+  and the patches), imports the `PRESEED_SIGNING_KEY` secret into the
+  runner's `~/.snap/gnupg`, and adds `--preseed --preseed-sign-key
+  test` when the key is present. Fork PRs do not receive secrets, so
+  their gate builds stay non-preseeded; release builds fail early if
+  the secret is missing. The 30-minute gate budget is unchanged until
+  a preseeded gate run is green. KDE and arm64 wiring are follow-ups.
 - The preseed assertion is signed per build with the model key
   (`--preseed-sign-key`, default `$SNAP_SIGN_KEY`/`test`); it must
-  belong to the model brand. CI builds a pre-signed model and needs
-  the key as a secret (or a `preseed-authority` in the model).
+  belong to the model brand. CI builds a pre-signed model and imports
+  the brand key from the `PRESEED_SIGNING_KEY` secret (base64 of
+  `gpg --export-secret-keys test`).
 - Preseeding an image whose snaps are legitimately ASSERTED (the
   signed/published model, not `--snap` inputs) still hits the fork's
   base-declaration deny for `org.a11y.*` dbus slots: the
