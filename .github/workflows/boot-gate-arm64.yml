@@ -527,6 +527,7 @@ jobs:
               canonical/fprintd-snap:fprintd-arm64.snap \
               canonical/boltd-snap:bolt-arm64.snap \
               canonical/geoclue-snap:geoclue-arm64.snap \
+              canonical/ubuntu-desktop-a11y:ubuntu-desktop-a11y-arm64.snap \
               chris-bainbridge/ubuntu-desktop-provision:ubuntu-desktop-init-arm64.snap
             do
               repo=${spec%%:*}
@@ -553,6 +554,7 @@ jobs:
             canonical/fprintd-snap:fprintd-arm64.snap:fprintd.snap \
             canonical/boltd-snap:bolt-arm64.snap:bolt.snap \
             canonical/geoclue-snap:geoclue-arm64.snap:geoclue.snap \
+            canonical/ubuntu-desktop-a11y:ubuntu-desktop-a11y-arm64.snap:ubuntu-desktop-a11y.snap \
             chris-bainbridge/ubuntu-desktop-provision:ubuntu-desktop-init-arm64.snap:ubuntu-desktop-init.snap
           do
             repo=$(printf '%s' "$spec" | cut -d: -f1)
@@ -593,6 +595,7 @@ jobs:
             --snap snaps/fprintd.snap \
             --snap snaps/bolt.snap \
             --snap snaps/geoclue.snap \
+            --snap snaps/ubuntu-desktop-a11y.snap \
             --snap snaps/ubuntu-desktop-session.snap \
             --snap snaps/gnome-desktop-runtime.snap \
             --snap snaps/pipewire.snap \
