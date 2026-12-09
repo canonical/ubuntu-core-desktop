@@ -101,6 +101,8 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: '1.26.x'
+          # The builder's go.sum is in the cloned tree, not the repo.
+          cache: false
 
       - name: Restore cached preseed builder
         uses: actions/cache@v4

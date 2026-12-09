@@ -1669,7 +1669,13 @@ EOF
         exit 1
     fi
     ucd_preseed="$(cd "$(dirname "$0")" && pwd)/tools/ucd-preseed"
-    if (( EUID == 0 )); then
+    # build.sh runs under fakeroot here, where EUID reports 0 even for
+    # an unprivileged caller. The wrapper itself is executed with
+    # LD_PRELOAD/FAKEROOTKEY stripped, so it sees the real uid; use the
+    # real uid here too, or a CI build would call the wrapper directly
+    # and fail with "must run as root".
+    real_uid=$(awk '/^Uid:/ { print $2 }' /proc/self/status)
+    if (( real_uid == 0 )); then
         ui_run=("${ucd_preseed}")
     elif sudo -n -l /usr/local/sbin/ucd-preseed > /dev/null 2>&1; then
         ui_run=(sudo -n /usr/local/sbin/ucd-preseed)

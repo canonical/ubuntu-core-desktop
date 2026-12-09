@@ -155,7 +155,7 @@ VM/container as the safer option.
     kernel revision so the features and the seeded kernel match;
   - passes `--preseed --keep-local-snaps-unasserted
     --preseed-sign-key <key> --apparmor-features-dir <dir>`;
-  - requires either EUID 0 or a working privileged path: a passwordless
+  - requires either real UID 0 or a working privileged path: a passwordless
     sudo grant on `/usr/local/sbin/ucd-preseed` (installed or repo
     copy), or unconstrained passwordless sudo. When none exists it
     FAILS with the scoped-sudo instructions rather than silently
