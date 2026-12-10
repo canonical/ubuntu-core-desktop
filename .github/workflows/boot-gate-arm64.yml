@@ -49,7 +49,7 @@ name: boot-gate-arm64
 #   single boot (one journal boot entry -- no transition/reboot), system
 #   running (degraded only for documented benign units), gdm active, the
 #   wizard session on seat0 (gnome-initial-setup + ubuntu_init running),
-#   the expected arm64 snap set, a store install (cowsay, then removed),
+#   the expected arm64 snap set, a store install (jq, then removed),
 #   and snap refresh --list. The "Initialize device" request-serial
 #   error/retry noise is EXPECTED on CI-built serial-less images and is
 #   reported, never gated on (it blocks nothing mode-related).
@@ -787,17 +787,31 @@ jobs:
           # initial setup when no user accounts exist. The account may be
           # named gnome-initial-setup or gnome-initial-setup-<n> (GDM
           # creates a transient account), so the grep is a prefix match.
-          wizard=0; greeter=0; sessid=""
+          #
+          # The initial-setup shell can crash and be restarted (two
+          # SEGVs then success, reproduced locally), so every iteration
+          # re-reads the session list: a session id captured before a
+          # crash is gone by the time it is queried, and the 2026-12-10
+          # run failed on exactly that ("No session '18' known").
+          wizard=0; greeter=0; sessid=""; seat=""; gisetup=0; uinit=0
           wdeadline=$((SECONDS + 1800))
           while [ "$SECONDS" -lt "$wdeadline" ]; do
             sess="$(rsh 'loginctl list-sessions --no-legend 2>/dev/null' || true)"
             echo "--- sessions at t=${SECONDS}s:"; echo "$sess"
-            if echo "$sess" | grep -q 'gnome-initial-setup'; then
-              wizard=1
-              sessid="$(printf '%s\n' "$sess" | grep 'gnome-initial-setup' | awk 'NF {print $1}' | head -1)"
-              break
+            sid="$(printf '%s\n' "$sess" | awk '/gnome-initial-setup/ {print $1; exit}')"
+            if [ -n "$sid" ]; then
+              seat="$(rsh "loginctl show-session $sid -p Seat" 2>/dev/null | head -1 || true)"
+              if [ -n "$seat" ] && [ "$seat" != "Seat=" ]; then
+                gisetup="$(rsh 'pgrep -fc "[g]nome-initial-setup"' | head -1 || true)"
+                uinit="$(rsh 'pgrep -fc "[u]buntu_init"' | head -1 || true)"
+                if [ "${uinit:-0}" -ge 1 ] 2>/dev/null; then
+                  wizard=1; sessid="$sid"
+                  break
+                fi
+              fi
+            elif printf '%s' "$sess" | grep -q 'gdm-greeter'; then
+              greeter=1
             fi
-            if echo "$sess" | grep -q 'gdm-greeter'; then greeter=1; fi
             sleep 30
           done
 
@@ -851,28 +865,19 @@ jobs:
 
           # 3. wizard session on seat0: gnome-initial-setup session
           #    (loginctl session name == the transient wizard user) plus
-          #    ubuntu_init actually running. ubuntu_init is execed by
-          #    launch-desktop-provision-init only AFTER provd's
-          #    init.socket appears, so allow a few minutes of lag after
-          #    the session shows up. pgrep -f + [c]haracter-class: a bare
-          #    remote `pgrep -f ubuntu_init` matches its own sh -c
-          #    command line (false positive).
-          uinit=0; gisetup=0; seat=""
-          if [ "$wizard" = 1 ] && [ -n "$sessid" ]; then
-            udeadline=$((SECONDS + 300))
-            while [ "$SECONDS" -lt "$udeadline" ]; do
-              gisetup="$(rsh 'pgrep -fc "[g]nome-initial-setup"' | head -1 || true)"
-              uinit="$(rsh 'pgrep -fc "[u]buntu_init"' | head -1 || true)"
-              [ "$uinit" -ge 1 ] 2>/dev/null && break
-              sleep 15
-            done
-            seat="$(rsh "loginctl show-session $sessid -p Seat" | head -1 || true)"
+          #    ubuntu_init actually running. The wait loop above already
+          #    established both, re-reading the session list each round so
+          #    a crashed-and-restarted session cannot leave a stale id
+          #    behind. pgrep -f + [c]haracter-class: a bare remote
+          #    `pgrep -f ubuntu_init` matches its own sh -c command line
+          #    (false positive).
+          if [ "$wizard" = 1 ]; then
             case "$seat" in
               Seat=seat0) echo "PASS: wizard session on seat0 (id=$sessid)" ;;
               *) echo "FAIL: wizard session not on seat0 ($seat)"; failed=1 ;;
             esac
-            check "gnome-initial-setup running" "$( [ "$gisetup" -ge 1 ] 2>/dev/null && echo 1 || echo 0 )" 1
-            check "ubuntu_init running" "$( [ "$uinit" -ge 1 ] 2>/dev/null && echo 1 || echo 0 )" 1
+            check "gnome-initial-setup running" "$( [ "${gisetup:-0}" -ge 1 ] 2>/dev/null && echo 1 || echo 0 )" 1
+            check "ubuntu_init running" "$( [ "${uinit:-0}" -ge 1 ] 2>/dev/null && echo 1 || echo 0 )" 1
           elif [ "$greeter" = 1 ]; then
             echo "FAIL: greeter-only session on seat0; gnome-initial-setup wizard session never appeared"
             failed=1
@@ -912,23 +917,27 @@ jobs:
 
           # 7. single boot: one entry in the journal (UC26 does NOT
           #    reboot install->run; two entries would be a finding)
-          boots="$(rsh 'journalctl --list-boots --no-legend | wc -l' | head -1 || true)"
+          # journalctl has no --no-legend (that is loginctl/systemctl);
+          # counting non-empty lines is the portable form.
+          boots="$(rsh 'journalctl --list-boots --no-pager | grep -c .' | head -1 || true)"
           check "single-boot (journalctl --list-boots entries)" "$boots" 1
 
           # 8. store install path: install a small public snap, then
-          #    remove it. Manual store ops are not gated by the
-          #    device-serial failure (only auto-refresh scheduling is).
-          if rsh 'timeout 900 snap install cowsay'; then
-            echo "PASS: store install cowsay"
-            rsh 'snap list cowsay' || true
-            rsh 'timeout 120 snap run cowsay Moo' || true
-            if rsh 'timeout 300 snap remove cowsay'; then
-              echo "PASS: store remove cowsay"
+          #    remove it. jq is strict, core24 (already in the image),
+          #    published for arm64. cowsay was used here until
+          #    2026-12-10 but does not exist in the store at all, so
+          #    that assertion could never pass.
+          if rsh 'timeout 900 snap install jq'; then
+            echo "PASS: store install jq"
+            rsh 'snap list jq' || true
+            rsh 'timeout 120 jq --version' || true
+            if rsh 'timeout 300 snap remove jq'; then
+              echo "PASS: store remove jq"
             else
-              echo "FAIL: snap remove cowsay"; failed=1
+              echo "FAIL: snap remove jq"; failed=1
             fi
           else
-            echo "FAIL: snap install cowsay"; failed=1
+            echo "FAIL: snap install jq"; failed=1
             rsh 'snap changes' || true
           fi
 
