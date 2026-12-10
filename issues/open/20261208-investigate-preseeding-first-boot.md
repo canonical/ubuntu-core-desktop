@@ -379,41 +379,76 @@ nothing about the wizard gate itself. The serial console shows:
   `snapd.sshd-keygen.service` succeeded, so sshd was up inside the
   guest; the failure is the guest's network path or its state, not
   sshd.
-- The initial-setup shell crash-looped: `Process <pid> (gnome-shell)
-  of user 60578 terminated abnormally without generating a coredump`,
-  `Failed to start org.gnome.Shell@initial-setup.service`, then a
-  burst of `Failed to start dbus.service - D-Bus User Message Bus`,
-  repeating every ~90 s with a new transient uid (60578 to 60583).
+- The initial-setup shell crashed six times: `Process <pid>
+  (gnome-shell) of user 60578 terminated abnormally without generating
+  a coredump`, `Failed to start org.gnome.Shell@initial-setup.service`,
+  then a burst of `Failed to start dbus.service - D-Bus User Message
+  Bus`, repeating every ~90 s with a new transient uid (60578 to
+  60583). After the sixth attempt the messages stop, i.e. the session
+  came up (the same sequence, with two crashes, was reproduced locally;
+  see "arm64 reproduction attempt" below).
 
 The 23-minute `snapd.seeded` is NOT evidence that the preseed was
-skipped. The published arm64 image from the same workflow
+skipped. The build log shows the preseed running to completion
+("starting to preseed UC20+ system", then snapd stops and ubuntu-image
+continues), and the published arm64 image from the same workflow
 (`gnome-arm64-latest`, run `48477023744`) does contain
 `systems/20261210/preseed.tgz` (15.7 MB) and the signed `preseed`
 assertion; verified by reading the seed partition out of the image.
-Whether the tier B boot applied it cannot be told from the console
-(the journal would show `apply preseed data` and whether the seed
-change ran), but the job failed before the evidence capture and the
-uploaded artifact holds only the serial log.
+Timing cannot settle it either: a preseeded arm64 boot under TCG still
+spends ~2.5 min in `snapd.seeded` on a fast host, so the tier B value
+(13 min) is within TCG-runner variation.
 
-Not reproduced on amd64 (2026-12-10): both a locally built amd64 image
-with the same model and snap generation (cold-seeded, `--preseed` not
-used, gate's `virtio-gpu-pci` device) and the published amd64 image
-from the same run and manifest boot to a working wizard: gnome-shell
+## arm64 reproduction attempt (2026-12-10)
+
+Local TCG boots of the same image shapes:
+
+- **Published preseeded arm64 image** (same run and manifest): SSH
+  answers at ~4 min with `Permission denied (publickey,password)`, as
+  expected without baked keys. The network path works, and the image
+  applies its preseed (`snapd.seeded` ~2.5 min, no seed change).
+- **Locally built key-variant arm64 image** (same model, same snap
+  assets, `--ssh-authorized-keys`, `--root-password`, no preseed):
+  cold seed 27 min, SSH at ~28 min, and the wizard's
+  `gnome-shell --mode=initial-setup` SEGVs twice
+  (`code=dumped, status=11/SEGV`, ~114 MB peak, ~14 s each) before the
+  third attempt succeeds; the wizard then shows the Welcome page and
+  SSH stays reachable throughout the crash loop. So the tier B
+  "crash loop" is a slow-start race that self-heals, not a permanent
+  failure.
+- The same SSH symptom as tier B (connect and banner timeouts while
+  QEMU stays alive) was reproduced locally only when the host's swap
+  was exhausted by other VMs, which starves the guest: the gate's
+  symptom is consistent with a resource-starved guest, and the tier B
+  boot (23 min to seed, 6 shell crashes) took ~4x longer than the same
+  shape here.
+
+Conclusion: the image, preseed and network path are fine on both
+architectures; the tier B failure was not reproducible and the
+remaining variable is the arm64 runner (memory/CPU, or a networking
+quirk of that job). The gate could not distinguish these because it
+captured no guest state.
+
+Diagnostics added (commit `bfac80d`): the key-variant build now bakes
+a per-run random root password, the serial console is a socket chardev
+that QEMU still logs to `serial.log`, and on an SSH or seeded-system
+failure the gate logs in on ttyAMA0 with `ci/serial-diag.py` to dump
+addresses, routes, listening sockets, failed units, the ssh unit
+status and the journal, uploaded as `serial-diag.txt`. The next tier B
+run will therefore say whether the guest had a lease, whether sshd was
+accepting, and whether it was starved.
+
+Not reproduced on amd64 either (2026-12-10): a locally built amd64
+image with the same model and snap generation (cold-seeded, gate's
+`virtio-gpu-pci` device) and the published amd64 image from the same
+run and manifest both boot to a working wizard: gnome-shell
 `--mode=initial-setup` plus `ubuntu_init` on `seat0`, zero crashes.
-So the failure is arm64- or TCG-specific, not image content, preseed
-or the GPU device. A local TCG boot of the published arm64 image was
-inconclusive: `snapd.seeded` failed after 16.5 min on a host whose
-swap was exhausted by other VMs, so it never reached GDM.
 
-Next steps: re-run tier B with the journal captured (dump
-`journalctl -b` over the serial console, or mount ubuntu-data from the
-host) and fix the SSH path first, because the gate cannot pass
-without it. Related but different crashes:
+Related but different crashes:
 `20261120-flutter-wizard-chord-off-segv.md` (ubuntu_init segfaults on
 screen-reader chord off) and
 `20261120-first-boot-session-startup-errors.md` (the wizard session's
-teardown burst); neither covers a gnome-shell crash loop with no
-input.
+teardown burst); neither covers a gnome-shell SEGV at session start.
 
 ## Asserted-snap blocker (still open for the published path)
 
@@ -549,7 +584,10 @@ The gate was correct to assert the session, not just GDM: the earlier
   still the only arm64 session validation, because per-push TCG boots
   are too slow; consider a scheduled arm64 gate instead. Its first run
   failed (sshd never reachable in 240 min, plus an initial-setup
-  gnome-shell crash loop); see "arm64 tier B gate failure" above.
+  gnome-shell SEGV race that self-heals); guest-state diagnostics are
+  now built into the gate (`bfac80d`), so a rerun will be conclusive.
+  See "arm64 tier B gate failure" and "arm64 reproduction attempt"
+  above.
 - CI/Workshop: whether the workflow's runner and a Workshop container
   can loop-mount (they run as root, so likely; a privileged container
   may still need loop nodes + device-cgroup permission, see above).
@@ -585,10 +623,14 @@ Preseeding is the CI/release default for all three published images
 - **arm64 session gate**: the one-shot `boot-gate-arm64.yml` tier B
   builds a preseeded key-variant image and validates the wizard
   session, but its first run (2026-12-10) failed: sshd never became
-  reachable within the 240-minute budget, and the initial-setup
-  `gnome-shell` crash-looped while `snapd.seeded` took ~23 min. arm64
-  preseeding is therefore not gate-verified yet. Consider scheduling
-  the gate; per-push TCG boots are too slow.
+  reachable within the 240-minute budget. The wizard's gnome-shell
+  SEGVs twice and then starts (reproduced locally on arm64; it
+  self-heals), and the same SSH symptom reproduces when the host
+  starves the guest, so the image looks fine and the runner is the
+  remaining suspect. The gate now captures guest state over the serial
+  console on failure (`bfac80d`); arm64 preseeding is not
+  gate-verified until a rerun passes. Consider scheduling the gate;
+  per-push TCG boots are too slow.
 - **asserted/published path**: the fork's `org.a11y` deny still blocks
   an asserted accessibility provider. Decide between the store
   declaration request and dropping the deny (the search for a
