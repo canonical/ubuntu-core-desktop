@@ -1,0 +1,11 @@
+# rendered templates and build outputs (build-flasher.sh)
+build/
+*.img
+*.img.xz
+*.iso
+*.manifest
+*.qcow2
+*.ppm
+SHA256SUMS
+__pycache__/
+*.pyc
