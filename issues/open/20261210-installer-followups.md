@@ -31,6 +31,10 @@ These items were deliberately left out of that deliverable.
 - Real-hardware validation: boot the published ISO on a physical
   Intel VMD/NVMe machine, a USB-SATA/NVMe enclosure, and a USB SSD
   that reports removable=0, under real UEFI Secure Boot.
+- KDE end-to-end install: CI boot-tests the KDE installer TUI and the
+  KDE image separately, but has not written the image to a disk and
+  booted the installed KDE system. Run the clean-install and
+  first-boot flow for KDE as was done for GNOME.
 - Minimum target disk: decide the product floor, then either enforce
   it in the flasher or change README.md and INSTALLER-README.txt,
   which currently promise 20 GiB while the code checks only the image

@@ -260,8 +260,9 @@ GNOME image as an uncompressed 64K-cluster qcow2 split into <2 GiB
 parts, builds the installer ISO from the same image, boot-tests it,
 and publishes the ISO parts with SHA256SUMS and INSTALLER-README.txt.
 The KDE image is published in the same qcow2 format, and both
-variants publish an installer ISO. The published parts were
-reassembled and their hashes matched SHA256SUMS.
+variants publish an installer ISO (KDE installer job e15ae95, run
+48648117725 green). The published parts were reassembled and their
+hashes matched SHA256SUMS.
 
 The remaining items are tracked separately in
 20261210-installer-followups.md: real-hardware VMD/NVMe validation,
