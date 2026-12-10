@@ -43,29 +43,23 @@ Visit the [GitHub Releases
 page](https://github.com/canonical/ubuntu-core-desktop/releases), open
 the **Ubuntu Core Desktop 26 KDE** release (`kde-latest`), and download:
 
-- `ubuntu-core-desktop-kde.img.zst`
+- `ubuntu-core-desktop-kde.qcow2.part01`, `.part02`, ...
 - The corresponding `SHA256SUMS` file
 - Optionally `manifest.txt`: the source commit and the snap versions in
   this image
 
 That release is replaced by every green build on `desktop/26`, so it is
-never more than a day or two old.
-
-GitHub release assets are capped at 2 GiB, and the KDE image (which
-carries more snaps than the GNOME image) can land just over that. A
-release may therefore ship the image split into
-`ubuntu-core-desktop-kde.img.zst.part00`, `.part01`, ... instead of a
-single `.img.zst`. Reassemble the parts before decompressing, then
-verify and extract:
+never more than a day or two old. The qcow2 is split into parts smaller
+than GitHub's 2 GiB asset limit; reassemble and verify it:
 
 ```bash
-cat ubuntu-core-desktop-kde.img.zst.part* > ubuntu-core-desktop-kde.img.zst
+cat ubuntu-core-desktop-kde.qcow2.part* > ubuntu-core-desktop-kde.qcow2
 sha256sum -c SHA256SUMS
-zstd -T0 -d --sparse ubuntu-core-desktop-kde.img.zst -o pc.img
 ```
 
-The `--sparse` option avoids allocating the full 20 GiB disk image when
-decompressing.
+Boot the reassembled qcow2 the same way as the GNOME image; see
+[README.md](../README.md#4-boot-the-image) and use
+`ubuntu-core-desktop-kde.qcow2` in the `-drive` line.
 
 ## Build the KDE Image
 

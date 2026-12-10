@@ -88,7 +88,7 @@ jobs:
         # AppArmor feature extraction below, so it must run first.
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 ovmf \
+          sudo apt-get install -y qemu-system-x86 qemu-utils ovmf \
             busybox-static cpio binutils
           # Hosted runners expose /dev/kvm but only to the kvm group
           # (github.blog changelog 2024-04-02, "hardware accelerated
@@ -480,33 +480,26 @@ jobs:
             --apparmor-features-dir "$RUNNER_TEMP/apparmor-features" \
             "${preseed_args[@]}"
 
-      - name: Compress
-        id: compress
+      - name: Package the VM image
+        id: package
         run: |
-          img=ubuntu-core-desktop-kde.img.zst
-          zstd -T0 -19 build/pc.img -o "$img"
+          set -euo pipefail
+          # Uncompressed qcow2 with 64K clusters, matching the GNOME
+          # image: snaps are already compressed, so compressing the raw
+          # image again saved only ~8% at a large read-time cost. GitHub
+          # release assets are capped at 2GiB, so always split; the parts
+          # are reassembled with:
+          #   cat ubuntu-core-desktop-kde.qcow2.part* > ubuntu-core-desktop-kde.qcow2
+          qcow2=ubuntu-core-desktop-kde.qcow2
+          qemu-img convert -O qcow2 -o cluster_size=64k build/pc.img "$qcow2"
+          sha256sum "$qcow2" > SHA256SUMS
+          split -b 1900M -d --numeric-suffixes=1 "$qcow2" "$qcow2.part"
+          sha256sum "$qcow2".part* >> SHA256SUMS
+          rm -f "$qcow2"
 
-          # GitHub release/API assets are capped at 2GiB
-          # (2147483648 bytes). KDE's image carries extra snaps
-          # (kf6-core26/plasma-core-desktop/plasma-desktop-session) so
-          # it can land just over that cap where GNOME's doesn't (GH
-          # run 38333363452: 422 "size must be less than 2147483648").
-          # Split into <2GiB parts when needed; reassemble with:
-          #   cat ubuntu-core-desktop-kde.img.zst.part* > ubuntu-core-desktop-kde.img.zst
-          assets=()
-          size=$(stat -c%s "$img")
-          limit=$((1950*1000*1000))
-          if [ "$size" -ge "$limit" ]; then
-            split -b 1900M -d -a2 "$img" "${img}.part"
-            rm -f "$img"
-            mapfile -t parts < <(ls "${img}".part??)
-            assets=("${parts[@]}")
-          else
-            assets=("$img")
-          fi
-
-          sha256sum "${assets[@]}" > SHA256SUMS
-          assets+=("SHA256SUMS")
+          parts=("$qcow2".part*)
+          [ -e "${parts[0]}" ] || { echo "no qcow2 parts" >&2; exit 1; }
+          assets=("${parts[@]}" SHA256SUMS)
 
           {
             echo "assets<<EOF"
@@ -518,7 +511,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: image-kde
-          path: ${{ steps.compress.outputs.assets }}
+          path: ${{ steps.package.outputs.assets }}
           compression-level: 0
           retention-days: 14
 
@@ -526,7 +519,7 @@ jobs:
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-          ASSETS: ${{ steps.compress.outputs.assets }}
+          ASSETS: ${{ steps.package.outputs.assets }}
         run: |
           # Same rolling-release scheme as build-image.yaml (see the
           # comment on its amd64 publish step): stable asset names, no
@@ -534,8 +527,10 @@ jobs:
           # repo's "Latest" badge stays on the amd64 GNOME image.
           tag=kde-latest
           day=$(date -u +%Y%m%d)
+          img=ubuntu-core-desktop-kde.qcow2
 
           {
+            printf 'image: %s (split parts)\n' "$img"
             printf 'built: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             printf 'commit: %s\n' "$GITHUB_SHA"
             printf 'run: %s/%s/actions/runs/%s\n' \
@@ -554,7 +549,19 @@ jobs:
                  --notes "Rolling developer preview (KDE); replaced by every green build."
           gh release upload "$tag" $ASSETS manifest.txt \
             -R "$GITHUB_REPOSITORY" --clobber
+          # Drop the old raw-zstd assets only after the qcow2 parts are in
+          # place. Older KDE builds used .part00/.part01 suffixes as well
+          # as the unsplit .img.zst, so match the whole family.
+          while read -r name; do
+            case "$name" in
+              ubuntu-core-desktop-kde.img.zst*)
+                gh release delete-asset "$tag" "$name" \
+                  -R "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
+                ;;
+            esac
+          done < <(gh release view "$tag" -R "$GITHUB_REPOSITORY" \
+                     --json assets --jq '.assets[].name')
           gh release edit "$tag" -R "$GITHUB_REPOSITORY" --latest=false \
             --title "Ubuntu Core Desktop 26 KDE (dangerous) - ${day}" \
-            --notes "Rolling developer preview, replaced by every green build on desktop/26. Preseeded: snapd seeding runs at image build time, so first boot skips the profile-compilation phase. Signed with an individual's registered test key; snaps are unasserted and can never be refreshed. No credentials are baked in: first boot runs the plasma-setup first-boot wizard (the KDE equivalent of GNOME's ubuntu-desktop-init) to create the user account. See manifest.txt for the source commit and the snap versions in this image. If the image was split into \`*.img.zst.partNN\` files (GitHub's 2GiB asset cap), reassemble first: \`cat ubuntu-core-desktop-kde.img.zst.part* > ubuntu-core-desktop-kde.img.zst\`, then verify against SHA256SUMS. Decompress with: \`zstd -T0 -d --sparse ubuntu-core-desktop-kde.img.zst -o pc.img\` (the --sparse flag is required or the output allocates the full ~20G). Boot with virt-install or qemu per README.md."
+            --notes "Rolling developer preview, replaced by every green build on desktop/26. Preseeded: snapd seeding runs at image build time, so first boot skips the profile-compilation phase. Signed with an individual's registered test key; snaps are unasserted and can never be refreshed. No credentials are baked in: first boot runs the plasma-setup first-boot wizard (the KDE equivalent of GNOME's ubuntu-desktop-init) to create the user account. See manifest.txt for the source commit and the snap versions in this image. The VM image is an uncompressed qcow2 split into <2 GiB parts: reassemble with \`cat ubuntu-core-desktop-kde.qcow2.part* > ubuntu-core-desktop-kde.qcow2\`, verify with \`sha256sum -c SHA256SUMS\`, then boot the qcow2 per docs/building-kde.md."
 
