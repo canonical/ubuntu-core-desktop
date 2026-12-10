@@ -1358,6 +1358,12 @@ expect_cmdline() {  # expect_cmdline vga|serial: which GRUB entry booted
     else
         want='console=tty0 console=ttyS0,115200'
     fi
+    # The serial-entry tests call this straight after the GRUB hotkey,
+    # before the kernel has printed anything. Wait for the line instead
+    # of racing it: a slow (nested-KVM) runner otherwise fails here even
+    # though the right entry booted.
+    wait_serial "$VM_SERIAL" 'init: cmdline: ' 90 \
+        || die "$VM_LABEL: the kernel never reported its command line"
     grep -qF "init: cmdline: BOOT_IMAGE=/boot/vmlinuz $want" "$VM_SERIAL" \
         || die "$VM_LABEL: booted without the expected console order ($want)"
     note "cmdline: $want"
