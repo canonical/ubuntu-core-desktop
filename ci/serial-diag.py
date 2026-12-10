@@ -156,6 +156,9 @@ commands = [
     " | tail -80",
     "snap run network-manager.nmcli device status 2>&1 | head -20",
     "snap run network-manager.nmcli connection show 2>&1 | head -20",
+    "journalctl -b --no-pager -u gdm | tail -80",
+    'journalctl -b --no-pager | grep -iE "gnome-shell|initial-setup|SEGV|status=11|core-dump|SEGV" | tail -80',
+    "journalctl -k --no-pager | grep -iE 'gnome-shell|segfault|unhandled' | tail -40",
     "journalctl -b --no-pager | tail -150",
 ]
 

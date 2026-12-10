@@ -645,7 +645,8 @@ jobs:
           cd /mnt/bootgate
           cp "$AAVMF_VARS" VARS.fd
           rm -f serial.log serial.sock serial-diag.txt \
-            serial-diag-early.txt qemu.log ssh-transcript.txt \
+            serial-diag-early.txt serial-diag-fail.txt qemu.log \
+            ssh-transcript.txt \
             assertions.txt
           # The serial console is a socket chardev with QEMU-side
           # logging: serial.log keeps working exactly as before, and a
@@ -798,7 +799,10 @@ jobs:
           while [ "$SECONDS" -lt "$wdeadline" ]; do
             sess="$(rsh 'loginctl list-sessions --no-legend 2>/dev/null' || true)"
             echo "--- sessions at t=${SECONDS}s:"; echo "$sess"
-            sid="$(printf '%s\n' "$sess" | awk '/gnome-initial-setup/ {print $1; exit}')"
+            # The user manager also matches "gnome-initial-setup" with
+            # no seat; only the seat0 line is the session that runs the
+            # wizard shell.
+            sid="$(printf '%s\n' "$sess" | awk '$4 == "seat0" && /gnome-initial-setup/ {print $1; exit}')"
             if [ -n "$sid" ]; then
               seat="$(rsh "loginctl show-session $sid -p Seat" 2>/dev/null | head -1 || true)"
               if [ -n "$seat" ] && [ "$seat" != "Seat=" ]; then
@@ -919,7 +923,7 @@ jobs:
           #    reboot install->run; two entries would be a finding)
           # journalctl has no --no-legend (that is loginctl/systemctl);
           # counting non-empty lines is the portable form.
-          boots="$(rsh 'journalctl --list-boots --no-pager | grep -c .' | head -1 || true)"
+          boots="$(rsh 'journalctl --list-boots --no-pager | tail -n +2 | grep -c .' | head -1 || true)"
           check "single-boot (journalctl --list-boots entries)" "$boots" 1
 
           # 8. store install path: install a small public snap, then
@@ -969,7 +973,10 @@ jobs:
             echo "Initialize device changes: $initdev_total (errors: $initdev_err) -- expected CI retry noise, not gated on"
           } > assertions.txt
 
-          [ "$failed" = 0 ] || exit 1
+          if [ "$failed" != 0 ]; then
+            serial_diag /mnt/bootgate/serial-diag-fail.txt
+            exit 1
+          fi
           echo "TIER B VERDICT: PASS"
 
       - name: Upload tier B artifacts
@@ -981,6 +988,7 @@ jobs:
             /mnt/bootgate/serial.log
             /mnt/bootgate/serial-diag.txt
             /mnt/bootgate/serial-diag-early.txt
+            /mnt/bootgate/serial-diag-fail.txt
             /mnt/bootgate/qemu.log
             /mnt/bootgate/ssh-transcript.txt
             /mnt/bootgate/assertions.txt
