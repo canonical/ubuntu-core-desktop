@@ -657,10 +657,13 @@ jobs:
         run: |
           set -euo pipefail
           iso=installer/build/ucd-installer-flasher-amd64.iso
-          sha256sum "$iso" > installer-SHA256SUMS
-          split -b 1900M -d --numeric-suffixes=1 "$iso" \
-            ubuntu-core-desktop-installer-amd64.iso.part
-          sha256sum ubuntu-core-desktop-installer-amd64.iso.part* >> installer-SHA256SUMS
+          iso_name=ubuntu-core-desktop-installer-amd64.iso
+          # Record the name the user reassembles, not the build path:
+          # sha256sum -c must pass after the documented cat.
+          hash=$(sha256sum "$iso" | cut -d' ' -f1)
+          printf '%s  %s\n' "$hash" "$iso_name" > installer-SHA256SUMS
+          split -b 1900M -d --numeric-suffixes=1 "$iso" "$iso_name.part"
+          sha256sum "$iso_name".part* >> installer-SHA256SUMS
           rm -f "$iso"
           cat > INSTALLER-README.txt <<'EOF'
           Ubuntu Core Desktop installer (amd64)
