@@ -159,6 +159,9 @@ commands = [
     "journalctl -b --no-pager -u gdm | tail -80",
     'journalctl -b --no-pager | grep -iE "gnome-shell|initial-setup|SEGV|status=11|core-dump|SEGV" | tail -80',
     "journalctl -k --no-pager | grep -iE 'gnome-shell|segfault|unhandled' | tail -40",
+    "ls -la /var/lib/systemd/coredump 2>/dev/null | tail -10",
+    "coredumpctl list --no-pager 2>&1 | tail -20",
+    "coredumpctl info --no-pager 2>&1 | head -150",
     "journalctl -b --no-pager | tail -150",
 ]
 

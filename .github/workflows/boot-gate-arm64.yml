@@ -596,6 +596,7 @@ jobs:
             --model-account-key ci/account-key.assert \
             --ssh-authorized-keys /mnt/bootgate/gate_key.pub \
             --root-password "$BOOTGATE_ROOT_PW" \
+            --bake-coredumps \
             --base-snap snaps/core26-desktop-variant.snap \
             --gadget-snap snaps/pc-desktop.snap \
             --snapd-snap snaps/snapd.snap \
