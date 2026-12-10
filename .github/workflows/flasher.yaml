@@ -1,0 +1,66 @@
+name: flasher
+
+on:
+  pull_request:
+    paths:
+      - installer/flasher/**
+      - installer/build-flasher.sh
+      - installer/bmap_verify.py
+      - installer/test/**
+      - .github/workflows/flasher.yaml
+  push:
+    branches:
+      - desktop/26
+    paths:
+      - installer/flasher/**
+      - installer/build-flasher.sh
+      - installer/bmap_verify.py
+      - installer/test/**
+      - .github/workflows/flasher.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: true
+          cache-dependency-path: installer/flasher/go.sum
+
+      - name: Unit tests and static build
+        working-directory: installer/flasher
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test -race ./...
+          CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' \
+            -o "$RUNNER_TEMP/flasher" ./cmd/flasher
+          file "$RUNNER_TEMP/flasher"
+
+      - name: Static checks
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y shellcheck bmaptool
+          shellcheck -S warning installer/build-flasher.sh
+          bash -n installer/build-flasher.sh installer/test/qemu-boot.sh
+          python3 -m py_compile installer/bmap_verify.py
+
+      - name: Bmap oracle on a synthetic image
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          dd if=/dev/urandom of="$tmp/test.img" bs=1M count=64 status=none
+          bmaptool create "$tmp/test.img" -o "$tmp/test.img.bmap"
+          python3 installer/bmap_verify.py --verify \
+            "$tmp/test.img" "$tmp/test.img.bmap" dd-raw
