@@ -43,10 +43,18 @@ Visit the [GitHub Releases
 page](https://github.com/canonical/ubuntu-core-desktop/releases), open
 the **Ubuntu Core Desktop 26 KDE** release (`kde-latest`), and download:
 
+For a virtual machine:
+
 - `ubuntu-core-desktop-kde.qcow2.part01`, `.part02`, ...
 - The corresponding `SHA256SUMS` file
 - Optionally `manifest.txt`: the source commit and the snap versions in
   this image
+
+To install on a physical machine:
+
+- `ubuntu-core-desktop-kde-installer-amd64.iso.part01`, `.part02`, ...
+- `installer-SHA256SUMS` and `INSTALLER-README.txt`
+- Optionally the same `manifest.txt`
 
 That release is replaced by every green build on `desktop/26`, so it is
 never more than a day or two old. The qcow2 is split into parts smaller
@@ -60,6 +68,20 @@ sha256sum -c SHA256SUMS
 Boot the reassembled qcow2 the same way as the GNOME image; see
 [README.md](../README.md#4-boot-the-image) and use
 `ubuntu-core-desktop-kde.qcow2` in the `-drive` line.
+
+The installer ISO embeds the same KDE image, so no separate image
+download is needed. Reassemble and verify it the same way, then write
+it to a USB stick:
+
+```bash
+cat ubuntu-core-desktop-kde-installer-amd64.iso.part* \
+  > ubuntu-core-desktop-kde-installer-amd64.iso
+sha256sum -c installer-SHA256SUMS
+```
+
+See `INSTALLER-README.txt` for the write and boot steps, and
+[installer/README.md](../installer/README.md) for the installer
+details.
 
 ## Build the KDE Image
 

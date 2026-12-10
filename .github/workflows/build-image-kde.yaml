@@ -89,7 +89,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86 qemu-utils ovmf \
-            busybox-static cpio binutils
+            busybox-static cpio binutils bmaptool
           # Hosted runners expose /dev/kvm but only to the kvm group
           # (github.blog changelog 2024-04-02, "hardware accelerated
           # Android virtualization").
@@ -478,7 +478,8 @@ jobs:
             --model ci/ubuntu-core-desktop-kde-26-amd64-dangerous.model \
             --revision "${KERNEL_NAME}:${KERNEL_REVISION}" \
             --apparmor-features-dir "$RUNNER_TEMP/apparmor-features" \
-            "${preseed_args[@]}"
+            "${preseed_args[@]}" \
+            --bmap
 
       - name: Package the VM image
         id: package
@@ -496,6 +497,12 @@ jobs:
           split -b 1900M -d --numeric-suffixes=1 "$qcow2" "$qcow2.part"
           sha256sum "$qcow2".part* >> SHA256SUMS
           rm -f "$qcow2"
+          # The installer embeds the compressed raw image and needs the
+          # bmap next to it; keep the pair as a separate artifact so the
+          # installer job does not download the qcow2 as well.
+          zstd -T0 -19 build/pc.img -o ubuntu-core-desktop-kde.img.zst
+          cp build/pc.img.bmap ubuntu-core-desktop-kde.img.zst.bmap
+          sha256sum ubuntu-core-desktop-kde.img.zst > installer-input.SHA256SUMS
 
           parts=("$qcow2".part*)
           [ -e "${parts[0]}" ] || { echo "no qcow2 parts" >&2; exit 1; }
@@ -512,6 +519,17 @@ jobs:
         with:
           name: image-kde
           path: ${{ steps.package.outputs.assets }}
+          compression-level: 0
+          retention-days: 14
+
+      - name: Upload installer input artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: installer-input-kde
+          path: |
+            ubuntu-core-desktop-kde.img.zst
+            ubuntu-core-desktop-kde.img.zst.bmap
+            installer-input.SHA256SUMS
           compression-level: 0
           retention-days: 14
 
@@ -547,7 +565,8 @@ jobs:
             || gh release create "$tag" -R "$GITHUB_REPOSITORY" --latest=false \
                  --title "Ubuntu Core Desktop 26 KDE (dangerous)" \
                  --notes "Rolling developer preview (KDE); replaced by every green build."
-          gh release upload "$tag" $ASSETS manifest.txt \
+          mapfile -t assets < <(printf '%s\n' "$ASSETS")
+          gh release upload "$tag" "${assets[@]}" manifest.txt \
             -R "$GITHUB_REPOSITORY" --clobber
           # Drop the old raw-zstd assets only after the qcow2 parts are in
           # place. Older KDE builds used .part00/.part01 suffixes as well
@@ -563,5 +582,101 @@ jobs:
                      --json assets --jq '.assets[].name')
           gh release edit "$tag" -R "$GITHUB_REPOSITORY" --latest=false \
             --title "Ubuntu Core Desktop 26 KDE (dangerous) - ${day}" \
-            --notes "Rolling developer preview, replaced by every green build on desktop/26. Preseeded: snapd seeding runs at image build time, so first boot skips the profile-compilation phase. Signed with an individual's registered test key; snaps are unasserted and can never be refreshed. No credentials are baked in: first boot runs the plasma-setup first-boot wizard (the KDE equivalent of GNOME's ubuntu-desktop-init) to create the user account. See manifest.txt for the source commit and the snap versions in this image. The VM image is an uncompressed qcow2 split into <2 GiB parts: reassemble with \`cat ubuntu-core-desktop-kde.qcow2.part* > ubuntu-core-desktop-kde.qcow2\`, verify with \`sha256sum -c SHA256SUMS\`, then boot the qcow2 per docs/building-kde.md."
+            --notes "Rolling developer preview, replaced by every green build on desktop/26. Preseeded: snapd seeding runs at image build time, so first boot skips the profile-compilation phase. Signed with an individual's registered test key; snaps are unasserted and can never be refreshed. No credentials are baked in: first boot runs the plasma-setup first-boot wizard (the KDE equivalent of GNOME's ubuntu-desktop-init) to create the user account. See manifest.txt for the source commit and the snap versions in this image. The VM image is an uncompressed qcow2 split into <2 GiB parts: reassemble with \`cat ubuntu-core-desktop-kde.qcow2.part* > ubuntu-core-desktop-kde.qcow2\`, verify with \`sha256sum -c SHA256SUMS\`, then boot the qcow2 per docs/building-kde.md. The same release carries the KDE installer ISO in parts; see INSTALLER-README.txt."
+
+  installer:
+    needs: image
+    runs-on: ubuntu-26.04
+    if: github.event_name != 'pull_request'
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+
+      - name: Enable KVM and install the ISO tools
+        env:
+          SCRATCH: ${{ runner.temp }}/scratch
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 ovmf xorriso sbsigntool \
+            mtools dosfstools cpio gzip zstd socat kmod python3-pil
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+          test -w /dev/kvm
+          mkdir -p "$SCRATCH"
+
+      - name: Download the installer input
+        uses: actions/download-artifact@v5
+        with:
+          name: installer-input-kde
+          path: image
+
+      - name: Build the installer ISO
+        env:
+          UCD_FLASHER_IMAGE: ${{ github.workspace }}/image/ubuntu-core-desktop-kde.img.zst
+        run: |
+          set -euo pipefail
+          ./installer/build-flasher.sh --no-test
+
+      - name: Boot-test the installer
+        env:
+          SCRATCH: ${{ runner.temp }}/scratch
+        run: |
+          set -euo pipefail
+          ./installer/build-flasher.sh --test-only
+
+      - name: Package the installer
+        run: |
+          set -euo pipefail
+          iso=installer/build/ucd-installer-flasher-amd64.iso
+          iso_name=ubuntu-core-desktop-kde-installer-amd64.iso
+          # Record the name the user reassembles, not the build path:
+          # sha256sum -c must pass after the documented cat.
+          hash=$(sha256sum "$iso" | cut -d' ' -f1)
+          printf '%s  %s\n' "$hash" "$iso_name" > installer-SHA256SUMS
+          split -b 1900M -d --numeric-suffixes=1 "$iso" "$iso_name.part"
+          sha256sum "$iso_name".part* >> installer-SHA256SUMS
+          rm -f "$iso"
+          cat > INSTALLER-README.txt <<'EOF'
+          Ubuntu Core Desktop KDE installer (amd64)
+
+          Reassemble and verify:
+            cat ubuntu-core-desktop-kde-installer-amd64.iso.part* > ubuntu-core-desktop-kde-installer-amd64.iso
+            sha256sum -c installer-SHA256SUMS
+
+          Write the ISO to a USB stick (this erases the stick):
+            sudo dd if=ubuntu-core-desktop-kde-installer-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
+
+          Boot the stick in UEFI mode (Secure Boot is supported), pick the target disk, type its kernel name, and wait. The target must be at least 20 GiB; all data on it is erased.
+          EOF
+
+      - name: Upload the installer artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: installer-kde
+          path: |
+            ubuntu-core-desktop-kde-installer-amd64.iso.part*
+            installer-SHA256SUMS
+            INSTALLER-README.txt
+          compression-level: 0
+          retention-days: 14
+
+      - name: Publish the installer
+        if: github.ref == 'refs/heads/desktop/26'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload kde-latest \
+            ubuntu-core-desktop-kde-installer-amd64.iso.part* \
+            installer-SHA256SUMS INSTALLER-README.txt \
+            -R "$GITHUB_REPOSITORY" --clobber
 

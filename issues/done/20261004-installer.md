@@ -259,12 +259,13 @@ Publishing is part of the daily workflow: build-image publishes the
 GNOME image as an uncompressed 64K-cluster qcow2 split into <2 GiB
 parts, builds the installer ISO from the same image, boot-tests it,
 and publishes the ISO parts with SHA256SUMS and INSTALLER-README.txt.
-The KDE image is published in the same qcow2 format. The published
-parts were reassembled and their hashes matched SHA256SUMS.
+The KDE image is published in the same qcow2 format, and both
+variants publish an installer ISO. The published parts were
+reassembled and their hashes matched SHA256SUMS.
 
 The remaining items are tracked separately in
 20261210-installer-followups.md: real-hardware VMD/NVMe validation,
 the minimum-target-disk decision (docs say 20 GiB, the code checks the
 image size), installer language, reinstall data-erasure policy, arm64
-timing, native 4Kn, and an optional KDE installer ISO. None of these
-blocks the delivered install flow.
+timing, and native 4Kn. None of these blocks the delivered install
+flow.

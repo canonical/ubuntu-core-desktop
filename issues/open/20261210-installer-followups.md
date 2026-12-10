@@ -22,7 +22,7 @@ landed. The delivered installer is
 20261209-minimal-installer-flasher.md: it boots from USB or optical
 media, writes the prebuilt image to the selected disk, and reboots
 into the installed system. CI publishes the GNOME image and installer
-daily; the KDE image is published in the same qcow2 format.
+daily; the KDE image and installer use the same qcow2/ISO flow.
 
 These items were deliberately left out of that deliverable.
 
@@ -46,7 +46,3 @@ These items were deliberately left out of that deliverable.
 - Native 4Kn: the flasher refuses 4096-byte-logical-sector targets
   because the image GPT is 512-byte; supporting them needs a separate
   image variant. Documented as an accepted limitation.
-- KDE installer ISO: CI publishes the KDE VM image as qcow2 only; the
-  flasher ISO embeds the GNOME image. Add a KDE installer job if a
-  KDE install medium is wanted (build-flasher.sh already accepts any
-  pc.img).
