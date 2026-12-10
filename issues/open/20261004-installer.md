@@ -237,6 +237,10 @@ Remaining before this is a product installer:
   filesystems' data outside the written ranges (see
   20261111-installer-bmap-write-optimization.md). Keep it or add an
   explicit erase option.
+- native 4Kn disk support: the flasher refuses 4096-byte-logical-sector
+  targets because the image's GPT is 512-byte. About 99% of consumer
+  drives are 512n/512e, so this is accepted for now; supporting 4Kn
+  needs a separate image variant.
 
 The docs and default build now point at the flasher, and the remaster
 scripts were removed on 2026-12-10.

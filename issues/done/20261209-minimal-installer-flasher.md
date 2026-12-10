@@ -161,6 +161,13 @@ Not reproduced: one serial capture showed a `/dev/vdda` frame
 during disk enumeration. It has not recurred in any later run and
 is recorded here so a future sighting is not treated as new.
 
+Known limitation: native 4Kn disks (4096-byte logical sectors) are
+refused. The image's GPT and the wipe's LBA-1 read assume 512-byte
+sectors; on a 4Kn disk the firmware looks for the GPT at byte 4096 and
+the image would not boot. 512n and 512e disks are supported, and about
+99% of consumer drives are 512n/512e, so this is accepted for now. A
+4Kn-capable image variant is future work (20261004-installer.md).
+
 Remaining work, carried in 20261004-installer.md: the
 real-hardware VMD/NVMe/USB run, the installer language and minimum
 disk questions, and the reinstall data-erasure decision.

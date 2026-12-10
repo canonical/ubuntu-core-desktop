@@ -90,7 +90,7 @@ sha256sum -c installer-SHA256SUMS
 sudo dd if=ubuntu-core-desktop-installer-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
 ```
 
-Boot the stick in UEFI mode (Secure Boot is supported), choose the target disk, type its kernel name exactly, and wait for the write to finish. The target must be at least 20 GiB and all data on it is erased.
+Boot the stick in UEFI mode (Secure Boot is supported), choose the target disk, type its kernel name exactly, and wait for the write to finish. The target must be at least 20 GiB and use 512-byte logical sectors (512n or 512e); native 4Kn disks (4096-byte logical sectors) are refused because the image's GPT is 512-byte. All data on the target is erased.
 
 ## Current limitations
 
