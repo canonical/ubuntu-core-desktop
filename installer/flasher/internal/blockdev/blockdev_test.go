@@ -442,3 +442,58 @@ func TestListDisksIdentityAttributes(t *testing.T) {
 	}
 	t.Fatal("vdz not enumerated")
 }
+
+// addUSBDisk creates a disk whose canonical sysfs path goes through a USB
+// host controller, like a USB stick, SSD or USB-SATA/NVMe enclosure.
+func (f *fakeSysfs) addUSBDisk(t *testing.T, name string, attrs map[string]string) string {
+	t.Helper()
+	dir := filepath.Join(f.root, "devices", "pci0000:00", "usb1", "1-1",
+		"1-1:1.0", "block", name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", dir, err)
+	}
+	for attr, value := range attrs {
+		if value == "" {
+			continue
+		}
+		writeAttr(t, filepath.Join(dir, attr), value)
+	}
+	// /sys/block/<name> is a symlink through the USB topology.
+	if err := os.Symlink(dir, filepath.Join(f.root, "block", name)); err != nil {
+		t.Fatalf("symlink %s: %v", name, err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dev, name), nil, 0o644); err != nil {
+		t.Fatalf("create dev node placeholder %s: %v", name, err)
+	}
+	return dir
+}
+
+func TestListDisksUSBTransport(t *testing.T) {
+	f := newFakeSysfs(t)
+	f.addUSBDisk(t, "usbssd", map[string]string{
+		"size":                     "2048",
+		"removable":                "0",
+		"dev":                      "8:240",
+		"queue/logical_block_size": "512",
+	})
+	disks, err := ListDisks(f.root, f.dev)
+	if err != nil {
+		t.Fatalf("ListDisks: %v", err)
+	}
+	for _, d := range disks {
+		if d.Name != "usbssd" {
+			continue
+		}
+		if !d.USB {
+			t.Error("usbssd USB = false, want true from the /usb sysfs path")
+		}
+		if d.Removable {
+			t.Error("usbssd Removable = true, want false (removable=0)")
+		}
+		if d.MajorMinor != "8:240" {
+			t.Errorf("usbssd MajorMinor = %q, want 8:240", d.MajorMinor)
+		}
+		return
+	}
+	t.Fatal("usbssd not enumerated")
+}

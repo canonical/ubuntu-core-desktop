@@ -30,13 +30,17 @@ import (
 // the installation medium may be an optical drive, but SelectableDisks
 // never offers them as install targets.
 type Disk struct {
-	Name         string
-	Path         string
-	SizeBytes    uint64
-	Model        string
-	Serial       string
-	Removable    bool
-	Rotational   bool
+	Name       string
+	Path       string
+	SizeBytes  uint64
+	Model      string
+	Serial     string
+	Removable  bool
+	Rotational bool
+	// USB is set when the canonical sysfs path contains /usb. USB SSDs
+	// and USB-SATA/NVMe enclosures deliberately report removable=0, so
+	// the medium filter uses the transport, not the removable flag.
+	USB          bool
 	Partitions   []Partition
 	IsBootMedium bool
 	Optical      bool
@@ -64,11 +68,6 @@ type Partition struct {
 // RAM disks and device-mapper/md aggregates.
 var targetSkipPrefixes = []string{"loop", "ram", "zram", "dm-", "md"}
 
-// mediumSkipPrefixes are block devices that cannot carry our medium. Loop
-// devices are deliberately not skipped: a loop-mounted ISO is the normal
-// way to exercise FindMedium outside a VM.
-var mediumSkipPrefixes = []string{"ram", "zram", "dm-", "md"}
-
 func hasAnyPrefix(name string, prefixes []string) bool {
 	for _, p := range prefixes {
 		if strings.HasPrefix(name, p) {
@@ -84,21 +83,16 @@ func hasAnyPrefix(name string, prefixes []string) bool {
 // drives (sr*) are included with Optical set. Missing sysfs attributes are
 // tolerated and leave the corresponding field zero.
 func ListDisks(sysRoot, devRoot string) ([]Disk, error) {
-	return listDisks(sysRoot, devRoot, false)
+	return listDisks(sysRoot, devRoot)
 }
 
-// listDisks is ListDisks with an opt-in for loop devices, which are only
-// useful as medium candidates.
-func listDisks(sysRoot, devRoot string, includeLoop bool) ([]Disk, error) {
+func listDisks(sysRoot, devRoot string) ([]Disk, error) {
 	blockDir := filepath.Join(sysRoot, "block")
 	entries, err := os.ReadDir(blockDir)
 	if err != nil {
 		return nil, fmt.Errorf("blockdev: reading %s: %w", blockDir, err)
 	}
 	skip := targetSkipPrefixes
-	if includeLoop {
-		skip = mediumSkipPrefixes
-	}
 
 	disks := make([]Disk, 0, len(entries))
 	for _, e := range entries {
@@ -121,6 +115,7 @@ func listDisks(sysRoot, devRoot string, includeLoop bool) ([]Disk, error) {
 			Serial:           readString(filepath.Join(dir, "device", "serial")),
 			Removable:        readBool(filepath.Join(dir, "removable")),
 			Rotational:       readBool(filepath.Join(dir, "queue", "rotational")),
+			USB:              isUSBTransport(dir),
 			Partitions:       readPartitions(sysRoot, devRoot, name),
 			MajorMinor:       readString(filepath.Join(dir, "dev")),
 			LogicalBlockSize: readUint(filepath.Join(dir, "queue", "logical_block_size")),
@@ -310,6 +305,18 @@ func readSectors(path string) uint64 {
 		return math.MaxUint64
 	}
 	return v * 512
+}
+
+// isUSBTransport reports whether the canonical sysfs path of dir goes
+// through a USB host controller. sysfs block entries are symlinks; the
+// resolved path of a USB stick, SSD or USB-SATA/NVMe enclosure contains
+// /usb even when the device reports removable=0.
+func isUSBTransport(dir string) bool {
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	return strings.Contains(resolved, "/usb")
 }
 
 // readUint reads a decimal sysfs attribute; missing or malformed is 0.

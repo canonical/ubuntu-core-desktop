@@ -25,6 +25,13 @@ systemd, udev, snapd or Python on the medium.
 `modprobe`s the module list and execs `/flasher`; a failing flasher, a
 missing payload or the `rescue` kernel word drops to a shell.
 
+The flasher finds the medium itself: only USB-attached and optical whole
+disks are scanned. It reads the ISO9660 primary volume descriptor at
+byte 32768 (ISO logical block 16, independent of the device's logical
+sector size) and mounts only a valid ISO. USB SSDs and enclosures are
+included by their USB transport even when they report removable=0;
+internal disks are never probed or mounted.
+
 Secure Boot is unchanged: shim, GRUB and the kernel come from the Ubuntu
 archive, and the build checks the shim/GRUB signatures with `sbverify`
 before it writes an ISO.

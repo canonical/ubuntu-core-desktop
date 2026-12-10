@@ -2,9 +2,7 @@ package blockdev
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -26,68 +24,72 @@ func withMountInfo(t *testing.T, content string) {
 
 func TestMediumCandidates(t *testing.T) {
 	f := newFakeSysfs(t)
+	f.addUSBDisk(t, "usbssd", map[string]string{
+		"size":      "2048",
+		"removable": "0",
+		"dev":       "8:240",
+	})
 	cands := mediumCandidates(f.root, f.dev)
-	if len(cands) == 0 {
-		t.Fatal("mediumCandidates returned nothing")
+	if len(cands) != 2 {
+		t.Fatalf("mediumCandidates = %+v, want sr0 and usbssd", cands)
 	}
 
-	// Optical first, then removable, then fixed disks, whole disk before
-	// its partitions.
+	// Optical first, then USB.
 	if !cands[0].optical || cands[0].name != "sr0" {
 		t.Fatalf("first candidate = %+v, want sr0 (optical)", cands[0])
 	}
-
-	names := make(map[string]int, len(cands))
-	for i, c := range cands {
-		names[c.name] = i
+	if cands[1].name != "usbssd" || cands[1].optical || !cands[1].usb {
+		t.Errorf("second candidate = %+v, want USB usbssd", cands[1])
 	}
-	for _, skipped := range []string{"ram0", "zram0", "dm-0", "md0"} {
-		if _, ok := names[skipped]; ok {
+
+	names := make(map[string]bool, len(cands))
+	for _, c := range cands {
+		names[c.name] = true
+	}
+	// Virtual fixed disks, partitions, loop and aggregate devices are not
+	// medium candidates, even when the fake disk reports removable=1.
+	for _, skipped := range []string{
+		"sda", "sda1", "sdb", "sdb1", "nvme0n1", "nvme0n1p1",
+		"loop0", "ram0", "zram0", "dm-0", "md0",
+	} {
+		if names[skipped] {
 			t.Errorf("%s offered as a medium candidate", skipped)
 		}
 	}
-	if _, ok := names["loop0"]; !ok {
-		t.Error("loop0 not offered as a medium candidate (needed for loop-mounted ISOs)")
-	}
-	if names["sda"] > names["sda1"] {
-		t.Error("sda1 tried before its whole disk sda")
-	}
-	if names["sdb1"] < names["sr0"] {
-		t.Error("removable partition tried before the optical drive")
-	}
 
-	// A device without a device node must not be a candidate.
-	if err := os.Remove(filepath.Join(f.dev, "sdb1")); err != nil {
+	// A candidate without a device node must not be offered.
+	if err := os.Remove(filepath.Join(f.dev, "usbssd")); err != nil {
 		t.Fatalf("remove dev node: %v", err)
 	}
 	for _, c := range mediumCandidates(f.root, f.dev) {
-		if c.name == "sdb1" {
-			t.Error("sdb1 still a candidate after its device node disappeared")
+		if c.name == "usbssd" {
+			t.Error("usbssd still a candidate after its device node disappeared")
 		}
 	}
 }
 
 func TestFindMediumAlreadyMounted(t *testing.T) {
 	f := newFakeSysfs(t)
+	f.addUSBDisk(t, "usbssd", map[string]string{"size": "2048", "dev": "8:240"})
 	mnt := filepath.Join(t.TempDir(), "medium")
 	writeAttr(t, filepath.Join(mnt, "images", "pc.img.zst"), "not really an image")
 
 	withMountInfo(t, ""+
 		"25 30 0:23 / /run rw,nosuid,nodev - tmpfs tmpfs rw\n"+
-		"36 35 8:17 / "+mnt+" rw - vfat "+filepath.Join(f.dev, "sdb1")+" rw\n")
+		"36 35 8:240 / "+mnt+" rw - iso9660 "+filepath.Join(f.dev, "usbssd")+" rw\n")
 
 	m, err := FindMediumIn(f.root, f.dev, t.TempDir(), 2*time.Second)
 	if err != nil {
 		t.Fatalf("FindMediumIn: %v", err)
 	}
-	if m.Path != filepath.Join(f.dev, "sdb1") {
-		t.Errorf("Medium.Path = %q, want %q", m.Path, filepath.Join(f.dev, "sdb1"))
+	if m.Path != filepath.Join(f.dev, "usbssd") {
+		t.Errorf("Medium.Path = %q, want %q", m.Path, filepath.Join(f.dev, "usbssd"))
 	}
-	if m.MajorMinor != "8:17" {
-		t.Errorf("Medium.MajorMinor = %q, want 8:17", m.MajorMinor)
+	if m.MajorMinor != "8:240" {
+		t.Errorf("Medium.MajorMinor = %q, want 8:240", m.MajorMinor)
 	}
-	if m.FSType != "vfat" {
-		t.Errorf("Medium.FSType = %q, want vfat", m.FSType)
+	if m.FSType != "iso9660" {
+		t.Errorf("Medium.FSType = %q, want iso9660", m.FSType)
 	}
 	if m.Mountpoint != mnt {
 		t.Errorf("Medium.Mountpoint = %q, want %q", m.Mountpoint, mnt)
@@ -108,11 +110,12 @@ func TestFindMediumAlreadyMounted(t *testing.T) {
 
 func TestFindMediumEscapedMountpoint(t *testing.T) {
 	f := newFakeSysfs(t)
+	f.addUSBDisk(t, "usbssd", map[string]string{"size": "2048", "dev": "8:240"})
 	mnt := filepath.Join(t.TempDir(), "my medium")
 	writeAttr(t, filepath.Join(mnt, "images", "pc.img.zst"), "x")
 
 	escaped := strings.ReplaceAll(mnt, " ", `\040`)
-	withMountInfo(t, "36 35 8:17 / "+escaped+" rw - vfat "+filepath.Join(f.dev, "sdb1")+" rw\n")
+	withMountInfo(t, "36 35 8:240 / "+escaped+" rw - iso9660 "+filepath.Join(f.dev, "usbssd")+" rw\n")
 
 	m, err := FindMediumIn(f.root, f.dev, t.TempDir(), 2*time.Second)
 	if err != nil {
@@ -125,8 +128,9 @@ func TestFindMediumEscapedMountpoint(t *testing.T) {
 
 func TestFindMediumIgnoresMountWithoutMarker(t *testing.T) {
 	f := newFakeSysfs(t)
+	f.addUSBDisk(t, "usbssd", map[string]string{"size": "2048", "dev": "8:240"})
 	mnt := t.TempDir() // empty: no images/pc.img.zst
-	withMountInfo(t, "36 35 8:17 / "+mnt+" rw - vfat "+filepath.Join(f.dev, "sdb1")+" rw\n")
+	withMountInfo(t, "36 35 8:240 / "+mnt+" rw - iso9660 "+filepath.Join(f.dev, "usbssd")+" rw\n")
 
 	// A matching mount without the marker must not be accepted; the search
 	// then falls through to mount attempts, which fail without root. Keep
@@ -227,9 +231,10 @@ func TestUnescapeOctal(t *testing.T) {
 
 func TestISO9660VolumeID(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "disc")
-	buf := make([]byte, 32768+72)
-	copy(buf[32768+1:], "CD001")
-	copy(buf[32768+40:], "UCD_INSTALL")
+	buf := make([]byte, iso9660PVDOffset+iso9660LBASize)
+	buf[iso9660PVDOffset] = 0x01
+	copy(buf[iso9660PVDOffset+1:], "CD001")
+	copy(buf[iso9660PVDOffset+40:], "UCD-INSTALL")
 	if err := os.WriteFile(path, buf, 0o644); err != nil {
 		t.Fatalf("write fake PVD: %v", err)
 	}
@@ -237,110 +242,25 @@ func TestISO9660VolumeID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("iso9660VolumeID: %v", err)
 	}
-	if id != "UCD_INSTALL" {
-		t.Errorf("volume id = %q, want UCD_INSTALL", id)
+	if id != "UCD-INSTALL" {
+		t.Errorf("volume id = %q, want UCD-INSTALL", id)
 	}
+
+	// A PVD at 16 * 512 bytes must not be accepted: the ISO9660 logical
+	// block is 2048 bytes, not the device's logical sector size.
+	wrong := make([]byte, 8192+iso9660LBASize)
+	wrong[8192] = 0x01
+	copy(wrong[8193:], "CD001")
+	copy(wrong[8192+40:], "UCD-INSTALL")
+	wrongPath := filepath.Join(t.TempDir(), "wrong-offset")
+	if err := os.WriteFile(wrongPath, wrong, 0o644); err != nil {
+		t.Fatalf("write wrong-offset PVD: %v", err)
+	}
+	if _, err := iso9660VolumeID(wrongPath); err == nil {
+		t.Error("iso9660VolumeID accepted a PVD at byte 8192")
+	}
+
 	if _, err := iso9660VolumeID(filepath.Join(t.TempDir(), "short")); err == nil {
 		t.Error("iso9660VolumeID on a short file returned no error")
-	}
-}
-
-func TestMountTypes(t *testing.T) {
-	if got := mountTypes(candidate{optical: true})[0]; got != "iso9660" {
-		t.Errorf("optical mountTypes[0] = %q, want iso9660", got)
-	}
-	if got := mountTypes(candidate{})[0]; got != "vfat" {
-		t.Errorf("disk mountTypes[0] = %q, want vfat", got)
-	}
-	// No kernel auto-detection: it could pick a journalling filesystem
-	// that replays its journal on a disk the user never selected.
-	for _, c := range []candidate{{}, {optical: true}} {
-		for _, ft := range mountTypes(c) {
-			if ft == "" {
-				t.Errorf("mountTypes(%+v) = %v, want no auto detection", c, mountTypes(c))
-			}
-		}
-	}
-	if got := mountOptions("ext4"); got != "noload" {
-		t.Errorf("mountOptions(ext4) = %q, want noload", got)
-	}
-	for _, ft := range []string{"vfat", "exfat", "iso9660"} {
-		if got := mountOptions(ft); got != "" {
-			t.Errorf("mountOptions(%s) = %q, want none", ft, got)
-		}
-	}
-}
-
-// TestFindMediumFromISO mounts a real ISO through a loop device. It needs
-// root and an image containing /images/pc.img.zst:
-//
-//	BLOCKDEV_TEST_ISO=... sudo -E go test -run TestFindMediumFromISO ./internal/blockdev
-func TestFindMediumFromISO(t *testing.T) {
-	iso := os.Getenv("BLOCKDEV_TEST_ISO")
-	if iso == "" {
-		t.Skip("set BLOCKDEV_TEST_ISO to an installer ISO to run")
-	}
-	if os.Geteuid() != 0 {
-		t.Skip("mounting requires root")
-	}
-	losetup, err := exec.LookPath("losetup")
-	if err != nil {
-		t.Skip("losetup not available")
-	}
-	out, err := exec.Command(losetup, "--find", "--show", "--read-only", iso).Output()
-	if err != nil {
-		t.Fatalf("losetup %s: %v", iso, err)
-	}
-	loopDev := strings.TrimSpace(string(out))
-	defer exec.Command(losetup, "-d", loopDev).Run()
-
-	fi, err := os.Stat(iso)
-	if err != nil {
-		t.Fatalf("stat %s: %v", iso, err)
-	}
-	root := t.TempDir()
-	dev := t.TempDir()
-	writeAttr(t, filepath.Join(root, "block", "loop0", "size"), strconv.FormatInt(fi.Size()/512, 10))
-	if err := os.Symlink(loopDev, filepath.Join(dev, "loop0")); err != nil {
-		t.Fatalf("symlink loop device: %v", err)
-	}
-
-	m, err := FindMediumIn(root, dev, t.TempDir(), 5*time.Second)
-	if err != nil {
-		t.Fatalf("FindMediumIn: %v", err)
-	}
-	defer func() {
-		if err := m.Unmount(); err != nil {
-			t.Errorf("Unmount: %v", err)
-		}
-	}()
-	if !hasMediumMarker(m.Mountpoint) {
-		t.Errorf("mountpoint %s does not contain %s", m.Mountpoint, MediumMarker)
-	}
-	// Regression: Medium.MajorMinor used to be st_rdev of the mountpoint
-	// directory, i.e. 0:0, which made MarkBootMedium fail and left a USB
-	// medium selectable as an install target.
-	if m.MajorMinor == "" || m.MajorMinor == "0:0" {
-		t.Fatalf("Medium.MajorMinor = %q, want the mounted filesystem's device", m.MajorMinor)
-	}
-	if want, err := FilesystemMajorMinor(m.Mountpoint); err == nil && m.MajorMinor != want {
-		t.Errorf("Medium.MajorMinor = %q, want %q from the mountpoint", m.MajorMinor, want)
-	}
-	if ft, _, err := mountInfoFor(m.Mountpoint); err == nil && ft != "" && m.FSType != ft {
-		t.Errorf("Medium.FSType = %q, want %q from the mount table", m.FSType, ft)
-	}
-
-	// MarkBootMedium must resolve the mounted medium back to its disk.
-	if err := os.MkdirAll(filepath.Join(root, "dev", "block"), 0o755); err != nil {
-		t.Fatalf("mkdir dev/block: %v", err)
-	}
-	if err := os.Symlink(filepath.Join("..", "..", "block", "loop0"), filepath.Join(root, "dev", "block", m.MajorMinor)); err != nil {
-		t.Fatalf("symlink dev/block/%s: %v", m.MajorMinor, err)
-	}
-	disks := []Disk{{Name: "loop0", Path: filepath.Join(dev, "loop0")}}
-	if err := MarkBootMedium(root, disks, m.MajorMinor); err != nil {
-		t.Errorf("MarkBootMedium(%s): %v", m.MajorMinor, err)
-	} else if !disks[0].IsBootMedium {
-		t.Error("loop0 was not marked as boot medium")
 	}
 }

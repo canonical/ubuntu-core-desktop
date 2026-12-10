@@ -26,6 +26,13 @@ const (
 	// pollInterval is how often the candidate list is rebuilt and mount
 	// attempts are repeated.
 	pollInterval = 300 * time.Millisecond
+
+	// ISO9660 uses 2048-byte logical blocks. The primary volume
+	// descriptor is at logical block 16, i.e. byte 32768, regardless of
+	// the device's logical sector size (512, 4096 or optical 2048).
+	iso9660LBASize   = 2048
+	iso9660PVDLBA    = 16
+	iso9660PVDOffset = iso9660PVDLBA * iso9660LBASize
 )
 
 // mountInfoPath is a variable so tests can substitute a fake mount table.
@@ -83,14 +90,19 @@ func FindMedium(mountRoot string, timeout time.Duration) (*Medium, error) {
 // FindMediumIn is FindMedium with explicit sysfs/devtmpfs roots so it can
 // be tested against a fake tree.
 //
-// Every 300ms it rebuilds the candidate list from <sysRoot>/block (whole
-// disks, their partitions, sr* and loop*), and for each candidate:
+// Every 300ms it rebuilds the candidate list from <sysRoot>/block. The
+// candidates are whole disks attached through USB or optical drives; an
+// installer SSD or enclosure is included by transport even when it
+// reports removable=0.
+//
+// For each candidate:
 //
 //  1. if it is already mounted somewhere and that mount contains
 //     images/pc.img.zst, use that mount as-is;
-//  2. otherwise mount it read-only at a subdirectory of mountRoot, trying
-//     the filesystem types in order, and look for images/pc.img.zst. A
-//     candidate without the marker is unmounted and the next one tried.
+//  2. otherwise read the ISO9660 primary volume descriptor at byte
+//  32768. Only a device with a valid PVD is mounted, read-only as
+//     iso9660, and checked for images/pc.img.zst. A candidate without
+//     the marker is unmounted and the next one tried.
 //
 // It returns an error listing every candidate and why it was rejected once
 // timeout expires.
@@ -113,13 +125,16 @@ func FindMediumIn(sysRoot, devRoot, mountRoot string, timeout time.Duration) (*M
 			return m, nil
 		}
 		for _, c := range mediumCandidates(sysRoot, devRoot) {
+			if _, err := iso9660VolumeID(c.path); err != nil {
+				tried[c.path] = fmt.Sprintf("not an ISO9660 medium: %v", err)
+				continue
+			}
 			mp := filepath.Join(mountRoot, "medium-"+c.name)
 			if err := os.MkdirAll(mp, 0o755); err != nil {
 				tried[c.path] = fmt.Sprintf("cannot create mountpoint: %v", err)
 				continue
 			}
-			fstype, err := tryMount(c, mp)
-			if err != nil {
+			if err := tryMount(c, mp); err != nil {
 				tried[c.path] = err.Error()
 				_ = os.Remove(mp)
 				continue
@@ -127,10 +142,10 @@ func FindMediumIn(sysRoot, devRoot, mountRoot string, timeout time.Duration) (*M
 			if !hasMediumMarker(mp) {
 				_ = unix.Unmount(mp, unix.MNT_DETACH)
 				_ = os.Remove(mp)
-				tried[c.path] = fmt.Sprintf("mounted as %s but %s is missing", fstype, MediumMarker)
+				tried[c.path] = fmt.Sprintf("mounted as iso9660 but %s is missing", MediumMarker)
 				continue
 			}
-			m := &Medium{Path: c.path, Mountpoint: mp, FSType: fstype, created: true}
+			m := &Medium{Path: c.path, Mountpoint: mp, FSType: "iso9660", created: true}
 			m.MajorMinor = mediumDevice(mp)
 			return m, nil
 		}
@@ -149,99 +164,57 @@ func FindMediumIn(sysRoot, devRoot, mountRoot string, timeout time.Duration) (*M
 		MediumMarker, timeout, summarizeAttempts(tried))
 }
 
-// candidate is one mountable block device.
+// candidate is one whole disk that can carry the installation medium.
 type candidate struct {
-	name      string
-	path      string
-	optical   bool
-	removable bool
-	volumeID  string
+	name    string
+	path    string
+	optical bool
+	usb     bool
 }
 
-// mediumCandidates returns every block device that has a device node,
-// ordered optical first, then removable, then by name. Whole disks come
-// before their partitions: an isohybrid USB stick carries the ISO9660
-// filesystem on the whole device.
+// mediumCandidates returns whole USB-attached or optical disks that have
+// a device node, ordered optical first, then USB, then by name.
+//
+// Partitions are deliberately not candidates: the installer medium is a
+// hybrid ISO written to the whole disk, and the ISO9660 primary volume
+// descriptor is at byte 32768 of that whole disk. A USB SSD or enclosure
+// is included by transport, not by its removable flag: many report
+// removable=0.
 func mediumCandidates(sysRoot, devRoot string) []candidate {
-	disks, err := listDisks(sysRoot, devRoot, true)
+	disks, err := ListDisks(sysRoot, devRoot)
 	if err != nil {
 		return nil
 	}
 	out := make([]candidate, 0, len(disks))
-	add := func(name, path string, optical, removable bool) {
-		if _, err := os.Stat(path); err != nil {
-			return
-		}
-		c := candidate{name: name, path: path, optical: optical, removable: removable}
-		if optical {
-			if id, err := iso9660VolumeID(path); err == nil {
-				c.volumeID = id
-			}
-		}
-		out = append(out, c)
-	}
 	for _, d := range disks {
-		add(d.Name, d.Path, d.Optical, d.Removable)
-		for _, p := range d.Partitions {
-			add(p.Name, p.Path, d.Optical, d.Removable)
+		if !d.USB && !d.Optical {
+			continue
 		}
+		if _, err := os.Stat(d.Path); err != nil {
+			continue
+		}
+		out = append(out, candidate{
+			name:    d.Name,
+			path:    d.Path,
+			optical: d.Optical,
+			usb:     d.USB,
+		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].optical != out[j].optical {
 			return out[i].optical
 		}
-		if (out[i].volumeID != "") != (out[j].volumeID != "") {
-			return out[i].volumeID != ""
-		}
-		if out[i].removable != out[j].removable {
-			return out[i].removable
+		if out[i].usb != out[j].usb {
+			return out[i].usb
 		}
 		return out[i].name < out[j].name
 	})
 	return out
 }
 
-// mountTypes lists the filesystems to try for a candidate, most likely
-// first. There is deliberately no kernel auto-detection (empty fstype):
-// every candidate disk is probed, including internal disks the user
-// never selected, and a read-only mount of a journalling filesystem
-// (ext4, xfs, btrfs) still replays a dirty journal and writes to the
-// device. Only types that are known not to write when mounted with
-// mountOptions are tried.
-func mountTypes(c candidate) []string {
-	if c.optical {
-		return []string{"iso9660", "vfat", "exfat", "ext4"}
-	}
-	return []string{"vfat", "exfat", "ext4", "iso9660"}
-}
-
-// mountOptions returns the mount data for fstype. ext4 is mounted with
-// noload so a dirty journal on a disk that is not the medium (a crashed
-// or hibernated Linux on a second disk) is not replayed: MS_RDONLY alone
-// does not stop ext4 from writing the recovered journal back.
-func mountOptions(fstype string) string {
-	if fstype == "ext4" {
-		return "noload"
-	}
-	return ""
-}
-
-// tryMount mounts c read-only at mp and returns the filesystem type that
-// worked.
-func tryMount(c candidate, mp string) (string, error) {
-	var errs []string
-	for _, fstype := range mountTypes(c) {
-		if err := unix.Mount(c.path, mp, fstype, unix.MS_RDONLY, mountOptions(fstype)); err != nil {
-			errs = append(errs, fmt.Sprintf("%s: %v", fstype, err))
-			continue
-		}
-		return fstype, nil
-	}
-	reason := strings.Join(errs, ", ")
-	if c.volumeID != "" {
-		reason = fmt.Sprintf("ISO9660 volume %q: %s", c.volumeID, reason)
-	}
-	return "", errors.New(reason)
+// tryMount mounts the candidate read-only as ISO9660.
+func tryMount(c candidate, mp string) error {
+	return unix.Mount(c.path, mp, "iso9660", unix.MS_RDONLY, "")
 }
 
 // mediumDevice returns the "maj:min" of the filesystem mounted at
@@ -372,9 +345,10 @@ func mountInfoFor(mountpoint string) (fstype, majorMinor string, err error) {
 	return "", "", fmt.Errorf("blockdev: %s not found in %s", mountpoint, mountInfoPath)
 }
 
-// iso9660VolumeID reads the volume identifier from the primary volume
-// descriptor (sector 16, offset 40) without mounting. It is only a hint:
-// mounting and looking for the marker stays authoritative.
+// iso9660VolumeID reads and validates the primary volume descriptor
+// without mounting the device. The PVD is at ISO9660 logical block 16,
+// i.e. byte 32768; this is independent of the device's logical sector
+// size and must not be computed as 16 * BLKSSZGET.
 func iso9660VolumeID(devPath string) (string, error) {
 	f, err := os.Open(devPath)
 	if err != nil {
@@ -382,13 +356,17 @@ func iso9660VolumeID(devPath string) (string, error) {
 	}
 	defer f.Close()
 
-	buf := make([]byte, 32)
-	if _, err := f.ReadAt(buf, 32768+40); err != nil {
+	buf := make([]byte, iso9660LBASize)
+	if _, err := f.ReadAt(buf, iso9660PVDOffset); err != nil {
 		return "", err
+	}
+	// Type 1 is the primary volume descriptor; bytes 1..5 are CD001.
+	if buf[0] != 0x01 || string(buf[1:6]) != "CD001" {
+		return "", errors.New("blockdev: no ISO9660 primary volume descriptor")
 	}
 	// The volume identifier is a 32-byte field padded with spaces; some
 	// mastering tools pad with NUL bytes instead.
-	id := strings.TrimSpace(strings.TrimRight(string(buf), "\x00"))
+	id := strings.TrimSpace(strings.TrimRight(string(buf[40:72]), "\x00"))
 	if id == "" {
 		return "", errors.New("blockdev: empty ISO9660 volume id")
 	}

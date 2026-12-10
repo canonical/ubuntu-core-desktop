@@ -61,7 +61,7 @@
 # The module set is resolved, not guessed: for every requested name
 # `modprobe --show-depends -d <extract> -S <ver>` yields the exact
 # dependency closure (plus "builtin" for modules this kernel compiles
-# in -- e.g. 7.0.0-48-generic has sd_mod, virtio_blk, vfat, ext4,
+# in -- e.g. 7.0.0-48-generic has sd_mod, virtio_blk, isofs,
 # simpledrm, fbcon and atkbd built in, so only a handful of modules are
 # actually modular). Only that closure is copied, then `depmod -b root`
 # generates modules.dep/modules.alias from what is really there.
@@ -410,15 +410,15 @@ MODDIR=$EXTRACT/usr/lib/modules/$KVER
 say "[3/7] resolving the module closure"
 
 # Requested modules. Storage first: the flasher must see VMD/NVMe, AHCI,
-# USB (incl. UAS bridges) and virtio disks. Then the medium's filesystems
-# and the console/input stack. Names are kernel module names, not file
-# names; modprobe resolves aliases and '-' vs '_' for us.
+# USB (incl. UAS bridges) and virtio disks. Then the ISO9660 medium and
+# the console/input stack. Names are kernel module names, not file names;
+# modprobe resolves aliases and '-' vs '_' for us.
 REQUESTED=(
     vmd nvme nvme_core ahci libata sd_mod scsi_mod
     usb-storage uas xhci_hcd ehci_hcd ohci_hcd usbcore
     virtio_blk virtio_scsi virtio_pci
     mmc_core sdhci sdhci_pci
-    isofs sr_mod cdrom vfat exfat ext4 'nls_*'
+    isofs sr_mod cdrom
     usbhid hid atkbd serio
     simpledrm efifb fbcon drm
 )
@@ -1146,8 +1146,7 @@ run_qemu_test() {
 
     say "serial log evidence (normal boot)"
     grep -E 'init: (cmdline|modules:|  modprobe |  /dev/|running /flasher|/flasher exited|UCD-D1-SHELL|dropping)|^SHELL-OK|^ *[0-9]+ +0 +[0-9]+ (vd|sd)|^brw' \
-        "$OUT/serial.log" | grep -v 'modprobe nls_' \
-        | sed -e 's/^/    /' -e '1,30!d'
+        "$OUT/serial.log" | sed -e 's/^/    /' -e '1,30!d'
     say "serial log evidence (rescue boot)"
     grep -E 'init: (cmdline|modules:|rescue|UCD-D1-SHELL|dropping)|^SHELL-OK' \
         "$OUT/serial-rescue.log" | sed 's/^/    /'
