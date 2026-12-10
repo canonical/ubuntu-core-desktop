@@ -10,35 +10,33 @@ Potential uses include kiosks and information displays, managed workstations, an
 
 ## Get started
 
-You can download a prebuilt GNOME image and run it in QEMU without installing Ubuntu Core Desktop on physical hardware.
+You can download a prebuilt GNOME image and run it in QEMU, or write the installer to a USB stick and install it on a physical disk.
 
 ### 1. Install the prerequisites
 
-On an Ubuntu host, install QEMU, UEFI firmware, and the decompression utility:
+On an Ubuntu host, install QEMU and UEFI firmware:
 
 ```bash
 sudo apt update
-sudo apt install qemu-system-x86 ovmf zstd
+sudo apt install qemu-system-x86 ovmf
 ```
 
 For the configuration below, use a host with KVM acceleration available and enough resources to allocate **2 vCPUs and 4 GiB of RAM** to the guest.
 
-### 2. Download and extract an image
+### 2. Download and reassemble an image
 
 Visit the [GitHub Releases page](https://github.com/canonical/ubuntu-core-desktop/releases), open the **Ubuntu Core Desktop 26 GNOME** release (`gnome-latest`), and download:
 
-- `ubuntu-core-desktop-gnome.img.zst`
+- `ubuntu-core-desktop-gnome.qcow2.part01`, `.part02`, ...
 - The corresponding `SHA256SUMS` file
 - Optionally `manifest.txt`: the source commit and the snap versions in this image
 
-That release is replaced by every green build on `desktop/26`, so it is never more than a day or two old. Verify the archive and extract the disk image:
+That release is replaced by every green build on `desktop/26`, so it is never more than a day or two old. The qcow2 is split into parts smaller than GitHub's 2 GiB asset limit; reassemble and verify it:
 
 ```bash
+cat ubuntu-core-desktop-gnome.qcow2.part* > ubuntu-core-desktop-gnome.qcow2
 sha256sum -c SHA256SUMS
-zstd -T0 -d --sparse ubuntu-core-desktop-gnome.img.zst -o pc.img
 ```
-
-The `--sparse` option avoids allocating the full 20 GiB disk image when decompressing it.
 
 ### 3. Prepare UEFI firmware
 
@@ -53,7 +51,7 @@ If your system provides only `OVMF_CODE.fd` and `OVMF_VARS.fd`, use that matchin
 
 ### 4. Boot the image
 
-Run QEMU from the same directory as `pc.img` and `OVMF_VARS.fd`:
+Run QEMU from the same directory as the qcow2 and `OVMF_VARS.fd`:
 
 ```bash
 qemu-system-x86_64 \
@@ -61,7 +59,7 @@ qemu-system-x86_64 \
   -display gtk,gl=on \
   -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,unit=1,file=./OVMF_VARS.fd \
-  -drive file=pc.img,format=raw,if=virtio,cache=none \
+  -drive file=ubuntu-core-desktop-gnome.qcow2,format=qcow2,if=virtio,cache=none \
   -netdev user,id=net0 \
   -device virtio-net-pci,netdev=net0
 ```
@@ -75,6 +73,24 @@ If KVM is unavailable, replace `-machine accel=kvm -cpu host` with `-machine acc
 Allow the initial boot to complete; the system may restart once during initialization. The GNOME first-boot wizard (`ubuntu-desktop-init`) should then appear. Select your language and follow the prompts to create a user account.
 
 The current image is tested with QEMU/KVM, UEFI, 2 vCPUs, and 4 GiB of RAM. CI also boots every assembled image headless before publishing it and requires `gnome-shell` to be running for an autologin session, so a published image is known to reach a working graphical session; completing the interactive wizard prompts is not covered by that automated check.
+
+### 6. Install on a physical disk
+
+The same release also carries the installer ISO for bare metal, split into parts:
+
+- `ubuntu-core-desktop-installer-amd64.iso.part01`, `.part02`, ...
+- `installer-SHA256SUMS`
+- `INSTALLER-README.txt`
+
+Reassemble and verify it, then write it to a USB stick (this erases the stick):
+
+```bash
+cat ubuntu-core-desktop-installer-amd64.iso.part* > ubuntu-core-desktop-installer-amd64.iso
+sha256sum -c installer-SHA256SUMS
+sudo dd if=ubuntu-core-desktop-installer-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
+```
+
+Boot the stick in UEFI mode (Secure Boot is supported), choose the target disk, type its kernel name exactly, and wait for the write to finish. The target must be at least 20 GiB and all data on it is erased.
 
 ## Current limitations
 

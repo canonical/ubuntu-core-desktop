@@ -151,8 +151,8 @@ jobs:
       - name: Enable KVM and install QEMU for the boot gate
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 ovmf \
-            busybox-static cpio binutils
+          sudo apt-get install -y qemu-system-x86 qemu-utils ovmf \
+            busybox-static cpio binutils bmaptool
           # Hosted runners expose /dev/kvm but only to the kvm group
           # (github.blog changelog 2024-04-02, "hardware accelerated
           # Android virtualization").
@@ -509,25 +509,48 @@ jobs:
             --revision "${KERNEL_NAME}:${KERNEL_REVISION}" \
             --apparmor-features-dir "$RUNNER_TEMP/apparmor-features" \
             "${preseed_args[@]}" \
+            --bmap \
             --model ci/ubuntu-core-desktop-26-amd64-dangerous.model
 
-      - name: Compress
+      - name: Package the VM image and installer input
         run: |
+          set -euo pipefail
+          qcow2=ubuntu-core-desktop-gnome.qcow2
+          qemu-img convert -O qcow2 -o cluster_size=64k build/pc.img "$qcow2"
+          sha256sum "$qcow2" > SHA256SUMS
+          split -b 1900M -d --numeric-suffixes=1 "$qcow2" "$qcow2.part"
+          sha256sum "$qcow2".part* >> SHA256SUMS
+          rm -f "$qcow2"
+          # The installer embeds the compressed raw image and needs the
+          # bmap next to it; keep the pair as a separate artifact so the
+          # installer job does not download the qcow2 as well.
           zstd -T0 -19 build/pc.img -o ubuntu-core-desktop-gnome.img.zst
-          sha256sum ubuntu-core-desktop-gnome.img.zst > SHA256SUMS
+          cp build/pc.img.bmap ubuntu-core-desktop-gnome.img.zst.bmap
+          sha256sum ubuntu-core-desktop-gnome.img.zst > installer-input.SHA256SUMS
 
-      - name: Upload workflow artifact
+      - name: Upload VM image artifact
         uses: actions/upload-artifact@v6
         with:
           name: image
           path: |
-            ubuntu-core-desktop-gnome.img.zst
+            ubuntu-core-desktop-gnome.qcow2.part*
             SHA256SUMS
           compression-level: 0
           retention-days: 14
 
+      - name: Upload installer input artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: installer-input
+          path: |
+            ubuntu-core-desktop-gnome.img.zst
+            ubuntu-core-desktop-gnome.img.zst.bmap
+            installer-input.SHA256SUMS
+          compression-level: 0
+          retention-days: 14
+
       - name: Publish rolling release
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/desktop/26'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -540,19 +563,21 @@ jobs:
           # old images.
           #
           # The tag itself is never deleted: a failed build leaves the
-          # previous image published, and --clobber swaps the asset in
-          # place (a few minutes where the asset is absent mid-upload;
+          # previous image published, and --clobber swaps the assets in
+          # place (a few minutes where an asset is absent mid-upload;
           # SHA256SUMS is there to catch a partial download).
           tag=gnome-latest
-          img=ubuntu-core-desktop-gnome.img.zst
+          img=ubuntu-core-desktop-gnome.qcow2
           day=$(date -u +%Y%m%d)
+          parts=(ubuntu-core-desktop-gnome.qcow2.part*)
+          [ -e "${parts[0]}" ] || { echo "no qcow2 parts to publish" >&2; exit 1; }
 
           # What actually went into this image: the source commit and the
           # version of every seeded snap (the provider/session snaps stamp
           # their git revision into the version, so this is the record
           # worth keeping).
           {
-            printf 'image: %s\n' "$img"
+            printf 'image: %s (split parts)\n' "$img"
             printf 'built: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             printf 'commit: %s\n' "$GITHUB_SHA"
             printf 'run: %s/%s/actions/runs/%s\n' \
@@ -569,11 +594,106 @@ jobs:
             || gh release create "$tag" -R "$GITHUB_REPOSITORY" --latest \
                  --title "Ubuntu Core Desktop 26 GNOME (dangerous)" \
                  --notes "Rolling developer preview; replaced by every green build."
-          gh release upload "$tag" "$img" SHA256SUMS manifest.txt \
+          gh release upload "$tag" "${parts[@]}" SHA256SUMS manifest.txt \
             -R "$GITHUB_REPOSITORY" --clobber
+          # Drop the old raw-zstd asset only after the qcow2 parts are in
+          # place.
+          gh release delete-asset "$tag" ubuntu-core-desktop-gnome.img.zst \
+            -R "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
           gh release edit "$tag" -R "$GITHUB_REPOSITORY" --latest \
             --title "Ubuntu Core Desktop 26 GNOME (dangerous) - ${day}" \
-            --notes "Rolling developer preview, replaced by every green build on desktop/26. Preseeded: snapd seeding runs at image build time, so first boot skips the profile-compilation phase. Signed with an individual's registered test key; snaps are unasserted and can never be refreshed; no credentials are baked in (first boot runs the ubuntu-desktop-init wizard). See manifest.txt for the source commit and the snap versions in this image. Decompress with: \`zstd -T0 -d --sparse ubuntu-core-desktop-gnome.img.zst -o pc.img\` (the --sparse flag is required or the output allocates the full ~20G). Boot with virt-install or qemu per README.md."
+            --notes "Rolling developer preview, replaced by every green build on desktop/26. Preseeded: snapd seeding runs at image build time, so first boot skips the profile-compilation phase. Signed with an individual's registered test key; snaps are unasserted and can never be refreshed; no credentials are baked in (first boot runs the ubuntu-desktop-init wizard). See manifest.txt for the source commit and the snap versions in this image. The VM image is an uncompressed qcow2 split into <2 GiB parts: reassemble with \`cat ubuntu-core-desktop-gnome.qcow2.part* > ubuntu-core-desktop-gnome.qcow2\`, verify with \`sha256sum -c SHA256SUMS\`, then boot the qcow2 per README.md. The same release carries the amd64 installer ISO in parts; see INSTALLER-README.txt."
+
+  installer:
+    needs: image
+    runs-on: ubuntu-26.04
+    if: github.event_name != 'pull_request'
+    env:
+      SCRATCH: ${{ runner.temp }}/scratch
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+
+      - name: Enable KVM and install the ISO tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 ovmf xorriso sbsigntool \
+            mtools dosfstools cpio gzip zstd
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+          test -w /dev/kvm
+          mkdir -p "$SCRATCH"
+
+      - name: Download the installer input
+        uses: actions/download-artifact@v5
+        with:
+          name: installer-input
+          path: image
+
+      - name: Build the installer ISO
+        env:
+          UCD_FLASHER_IMAGE: ${{ github.workspace }}/image/ubuntu-core-desktop-gnome.img.zst
+        run: |
+          set -euo pipefail
+          ./installer/build-flasher.sh --no-test
+
+      - name: Boot-test the installer
+        run: |
+          set -euo pipefail
+          ./installer/build-flasher.sh --test-only
+
+      - name: Package the installer
+        run: |
+          set -euo pipefail
+          iso=installer/build/ucd-installer-flasher-amd64.iso
+          sha256sum "$iso" > installer-SHA256SUMS
+          split -b 1900M -d --numeric-suffixes=1 "$iso" \
+            ubuntu-core-desktop-installer-amd64.iso.part
+          sha256sum ubuntu-core-desktop-installer-amd64.iso.part* >> installer-SHA256SUMS
+          rm -f "$iso"
+          cat > INSTALLER-README.txt <<'EOF'
+          Ubuntu Core Desktop installer (amd64)
+
+          Reassemble and verify:
+            cat ubuntu-core-desktop-installer-amd64.iso.part* > ubuntu-core-desktop-installer-amd64.iso
+            sha256sum -c installer-SHA256SUMS
+
+          Write the ISO to a USB stick (this erases the stick):
+            sudo dd if=ubuntu-core-desktop-installer-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
+
+          Boot the stick in UEFI mode (Secure Boot is supported), pick the target disk, type its kernel name, and wait. The target must be at least 20 GiB; all data on it is erased.
+          EOF
+
+      - name: Upload the installer artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: installer
+          path: |
+            ubuntu-core-desktop-installer-amd64.iso.part*
+            installer-SHA256SUMS
+            INSTALLER-README.txt
+          compression-level: 0
+          retention-days: 14
+
+      - name: Publish the installer
+        if: github.ref == 'refs/heads/desktop/26'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload gnome-latest \
+            ubuntu-core-desktop-installer-amd64.iso.part* \
+            installer-SHA256SUMS INSTALLER-README.txt \
+            -R "$GITHUB_REPOSITORY" --clobber
 
   image-arm64:
     # The arm64 counterpart of the `image` job: same flow, arm64 runner,
@@ -743,7 +863,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            qemu-system-arm busybox-static cpio binutils zstd
+            qemu-system-arm qemu-utils busybox-static cpio binutils zstd
           qemu-system-aarch64 --version
 
       - name: Check loop devices for preseed
@@ -868,24 +988,29 @@ jobs:
             "${preseed_args[@]}" \
             --build-dir /mnt/ucd-arm64-build
 
-      - name: Compress
+      - name: Package the VM image
         run: |
-          zstd -T0 -19 /mnt/ucd-arm64-build/pc.img \
-            -o ubuntu-core-desktop-gnome-arm64.img.zst
-          sha256sum ubuntu-core-desktop-gnome-arm64.img.zst > SHA256SUMS
+          set -euo pipefail
+          qcow2=ubuntu-core-desktop-gnome-arm64.qcow2
+          qemu-img convert -O qcow2 -o cluster_size=64k \
+            /mnt/ucd-arm64-build/pc.img "$qcow2"
+          sha256sum "$qcow2" > SHA256SUMS
+          split -b 1900M -d --numeric-suffixes=1 "$qcow2" "$qcow2.part"
+          sha256sum "$qcow2".part* >> SHA256SUMS
+          rm -f "$qcow2"
 
-      - name: Upload workflow artifact
+      - name: Upload VM image artifact
         uses: actions/upload-artifact@v6
         with:
           name: image-arm64
           path: |
-            ubuntu-core-desktop-gnome-arm64.img.zst
+            ubuntu-core-desktop-gnome-arm64.qcow2.part*
             SHA256SUMS
           compression-level: 0
           retention-days: 14
 
       - name: Publish rolling release
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/desktop/26'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -894,11 +1019,13 @@ jobs:
           # the amd64 GNOME image rather than moving to whichever flavour
           # published last.
           tag=gnome-arm64-latest
-          img=ubuntu-core-desktop-gnome-arm64.img.zst
+          img=ubuntu-core-desktop-gnome-arm64.qcow2
           day=$(date -u +%Y%m%d)
+          parts=(ubuntu-core-desktop-gnome-arm64.qcow2.part*)
+          [ -e "${parts[0]}" ] || { echo "no qcow2 parts to publish" >&2; exit 1; }
 
           {
-            printf 'image: %s\n' "$img"
+            printf 'image: %s (split parts)\n' "$img"
             printf 'built: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             printf 'commit: %s\n' "$GITHUB_SHA"
             printf 'run: %s/%s/actions/runs/%s\n' \
@@ -915,8 +1042,10 @@ jobs:
             || gh release create "$tag" -R "$GITHUB_REPOSITORY" --latest=false \
                  --title "Ubuntu Core Desktop 26 GNOME arm64 (dangerous)" \
                  --notes "Rolling developer preview (arm64); replaced by every green build."
-          gh release upload "$tag" "$img" SHA256SUMS manifest.txt \
+          gh release upload "$tag" "${parts[@]}" SHA256SUMS manifest.txt \
             -R "$GITHUB_REPOSITORY" --clobber
+          gh release delete-asset "$tag" ubuntu-core-desktop-gnome-arm64.img.zst \
+            -R "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
           gh release edit "$tag" -R "$GITHUB_REPOSITORY" --latest=false \
             --title "Ubuntu Core Desktop 26 GNOME arm64 (dangerous) - ${day}" \
-            --notes "Rolling developer preview (arm64), replaced by every green build on desktop/26. Preseeded: snapd seeding runs at image build time, so first boot skips the profile-compilation phase. Signed with an individual's registered test key; snaps are unasserted and can never be refreshed; no credentials are baked in (first boot runs the ubuntu-desktop-init wizard). See manifest.txt for the source commit and the snap versions in this image. Decompress with: \`zstd -T0 -d --sparse ubuntu-core-desktop-gnome-arm64.img.zst -o pc.img\` (the --sparse flag is required or the output allocates the full ~20G). UEFI boot (shim/grub arm64); QEMU virt or an arm64 host per README.md."
+            --notes "Rolling developer preview (arm64), replaced by every green build on desktop/26. Preseeded: snapd seeding runs at image build time, so first boot skips the profile-compilation phase. Signed with an individual's registered test key; snaps are unasserted and can never be refreshed; no credentials are baked in (first boot runs the ubuntu-desktop-init wizard). See manifest.txt for the source commit and the snap versions in this image. The VM image is an uncompressed qcow2 split into <2 GiB parts: reassemble with \`cat ubuntu-core-desktop-gnome-arm64.qcow2.part* > ubuntu-core-desktop-gnome-arm64.qcow2\`, verify with \`sha256sum -c SHA256SUMS\`, then boot the qcow2. UEFI boot (shim/grub arm64); QEMU virt or an arm64 host per README.md."
