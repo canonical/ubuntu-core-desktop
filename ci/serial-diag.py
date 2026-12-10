@@ -131,16 +131,31 @@ if state == "login":
         sys.exit(1)
 flush_buf()
 
+# systemctl and journalctl page their output when stdout is a tty; the
+# 2026-12-10 run lost the whole journal because `systemctl --failed`
+# opened less and the next command was typed into it.
+send("export SYSTEMD_PAGER=cat PAGER=cat SYSTEMD_COLORS=0 LESS=FRX\n")
+if not wait_for(rb"[#$] ", 30, tail=400):
+    print("DIAG: could not disable pagers", flush=True)
+flush_buf()
+
 commands = [
     "id; uname -a; cat /proc/cmdline",
     "ip -br addr; echo; ip route",
+    "ip -br link; ip -4 addr",
+    "cat /etc/netplan/*.yaml 2>/dev/null",
     "ss -ltnp",
-    "systemctl is-system-running; systemctl --failed --no-legend",
+    "systemctl is-system-running; systemctl --failed --no-pager --no-legend",
     "systemctl status ssh.socket ssh.service --no-pager -l | head -60",
+    "systemctl status snap.network-manager.networkmanager "
+    "--no-pager -l | head -40",
     "journalctl -b --no-pager -u ssh.socket -u ssh.service "
-    "-u NetworkManager -u systemd-networkd | tail -120",
+    "-u NetworkManager -u snap.network-manager.networkmanager "
+    "-u systemd-networkd | tail -150",
     'journalctl -b --no-pager | grep -iE "dhcp|enp0s|eth0|link is|carrier"'
-    " | tail -60",
+    " | tail -80",
+    "snap run network-manager.nmcli device status 2>&1 | head -20",
+    "snap run network-manager.nmcli connection show 2>&1 | head -20",
     "journalctl -b --no-pager | tail -150",
 ]
 

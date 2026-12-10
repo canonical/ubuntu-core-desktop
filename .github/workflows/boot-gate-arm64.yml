@@ -644,8 +644,9 @@ jobs:
           set -u
           cd /mnt/bootgate
           cp "$AAVMF_VARS" VARS.fd
-          rm -f serial.log serial.sock serial-diag.txt qemu.log \
-            ssh-transcript.txt assertions.txt
+          rm -f serial.log serial.sock serial-diag.txt \
+            serial-diag-early.txt qemu.log ssh-transcript.txt \
+            assertions.txt
           # The serial console is a socket chardev with QEMU-side
           # logging: serial.log keeps working exactly as before, and a
           # client can still attach for the fallback diagnostics when
@@ -672,11 +673,12 @@ jobs:
           # 2026-12-10 run failed on SSH with no guest state captured,
           # which left the cause open.
           serial_diag() {
-            echo "==> collecting guest diagnostics over the serial console"
+            local out="${1:-/mnt/bootgate/serial-diag.txt}"
+            echo "==> collecting guest diagnostics over the serial console ($out)"
             python3 "$GITHUB_WORKSPACE/ci/serial-diag.py" \
               /mnt/bootgate/serial.sock "$BOOTGATE_ROOT_PW" root 180 \
-              > /mnt/bootgate/serial-diag.txt 2>&1 || true
-            cat /mnt/bootgate/serial-diag.txt || true
+              > "$out" 2>&1 || true
+            cat "$out" || true
           }
 
           SSH=(ssh -i gate_key -p 2222 \
@@ -703,6 +705,12 @@ jobs:
           }
 
           deadline=$((SECONDS + BOOT_BUDGET))
+          # Early checkpoint: DHCP and sshd are up within seconds of the
+          # interface appearing, so an hour without SSH means the guest
+          # has no usable network. Collect the evidence then and stop,
+          # instead of burning the whole 4-hour budget on a state that
+          # cannot change (the 2026-12-10 runs did exactly that).
+          early_check=0
           up=0
           while [ "$SECONDS" -lt "$deadline" ]; do
             if ! kill -0 "$qpid" 2>/dev/null; then
@@ -717,6 +725,14 @@ jobs:
               break
             fi
             echo "t=${SECONDS}s: ssh not up yet; serial: $(tail -c 300 serial.log 2>/dev/null | tr '\r' '\n' | tail -1)"
+            if [ "$early_check" = 0 ] && [ "$SECONDS" -ge 2700 ]; then
+              early_check=1
+              serial_diag /mnt/bootgate/serial-diag-early.txt
+              if ! grep -qE "inet (10|172|192)\." serial-diag-early.txt; then
+                echo "FINDING: guest has no IPv4 address after ${SECONDS}s; SSH cannot reach it"
+                exit 1
+              fi
+            fi
             sleep 30
           done
           [ "$up" = 1 ] || {
@@ -955,6 +971,7 @@ jobs:
           path: |
             /mnt/bootgate/serial.log
             /mnt/bootgate/serial-diag.txt
+            /mnt/bootgate/serial-diag-early.txt
             /mnt/bootgate/qemu.log
             /mnt/bootgate/ssh-transcript.txt
             /mnt/bootgate/assertions.txt
