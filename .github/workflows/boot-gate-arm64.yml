@@ -581,12 +581,21 @@ jobs:
         # wizard path is untouched since no --user is passed) and the
         # preseed flags, so this gate builds the same preseeded shape
         # the published image has.
+        #
+        # --root-password exists only for the serial fallback: when SSH
+        # never comes up (the 2026-12-10 failure), the gate logs in on
+        # ttyAMA0 and collects the guest state instead of failing with
+        # no evidence. The password is random per run and the image is
+        # never published.
         run: |
+          BOOTGATE_ROOT_PW="$(openssl rand -hex 16)"
+          echo "BOOTGATE_ROOT_PW=$BOOTGATE_ROOT_PW" >> "$GITHUB_ENV"
           TMPDIR=/mnt/tmp ./build.sh \
             --desktop gnome \
             --arch arm64 \
             --model-account-key ci/account-key.assert \
             --ssh-authorized-keys /mnt/bootgate/gate_key.pub \
+            --root-password "$BOOTGATE_ROOT_PW" \
             --base-snap snaps/core26-desktop-variant.snap \
             --gadget-snap snaps/pc-desktop.snap \
             --snapd-snap snaps/snapd.snap \
@@ -635,7 +644,12 @@ jobs:
           set -u
           cd /mnt/bootgate
           cp "$AAVMF_VARS" VARS.fd
-          rm -f serial.log qemu.log ssh-transcript.txt assertions.txt
+          rm -f serial.log serial.sock serial-diag.txt qemu.log \
+            ssh-transcript.txt assertions.txt
+          # The serial console is a socket chardev with QEMU-side
+          # logging: serial.log keeps working exactly as before, and a
+          # client can still attach for the fallback diagnostics when
+          # SSH is unreachable.
           qemu-system-aarch64 $QEMU_ARGS \
             -drive if=pflash,format=raw,readonly=on,file="$AAVMF_CODE" \
             -drive if=pflash,format=raw,file=VARS.fd \
@@ -646,10 +660,24 @@ jobs:
             -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 \
             -device virtio-net-pci,netdev=net0,romfile= \
             -display none \
-            -serial file:serial.log \
+            -chardev socket,id=ser0,path=serial.sock,server=on,wait=off,logfile=serial.log \
+            -serial chardev:ser0 \
             > qemu.log 2>&1 &
           qpid=$!
           echo "qemu pid: $qpid"
+
+          # Fallback evidence when SSH is unreachable: log in on the
+          # serial console (root password baked by the build step) and
+          # dump addresses, sockets, failed units and the journal. The
+          # 2026-12-10 run failed on SSH with no guest state captured,
+          # which left the cause open.
+          serial_diag() {
+            echo "==> collecting guest diagnostics over the serial console"
+            python3 "$GITHUB_WORKSPACE/ci/serial-diag.py" \
+              /mnt/bootgate/serial.sock "$BOOTGATE_ROOT_PW" root 180 \
+              > /mnt/bootgate/serial-diag.txt 2>&1 || true
+            cat /mnt/bootgate/serial-diag.txt || true
+          }
 
           SSH=(ssh -i gate_key -p 2222 \
             -o StrictHostKeyChecking=accept-new \
@@ -694,6 +722,7 @@ jobs:
           [ "$up" = 1 ] || {
             echo "FINDING: sshd never came up within ${BOOT_BUDGET}s of boot"
             tail -100 serial.log || true
+            serial_diag
             exit 1
           }
 
@@ -734,6 +763,7 @@ jobs:
             rsh 'cat /var/lib/snapd/modeenv' || true
             rsh 'snap list' || true
             tail -100 serial.log || true
+            serial_diag
             exit 1
           }
 
@@ -924,6 +954,7 @@ jobs:
           name: boot-gate-arm64-tier-b
           path: |
             /mnt/bootgate/serial.log
+            /mnt/bootgate/serial-diag.txt
             /mnt/bootgate/qemu.log
             /mnt/bootgate/ssh-transcript.txt
             /mnt/bootgate/assertions.txt
