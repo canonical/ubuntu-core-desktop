@@ -524,3 +524,33 @@ zeroed and the image's mapped ranges overwritten). That is a product
 decision, not a correctness bug, and a silent whole-disk erase in the
 installer would be a costly and risky extra step; if it is wanted it
 should be an explicit "erase disk" option.
+
+## 2026-12-10: the flasher implements the writer; the oracle passes
+
+The flasher (20261209-minimal-installer-flasher.md) carries this
+issue's writer natively in Go: it streams `/images/pc.img.zst`,
+decompresses with an embedded zstd decoder and writes only the
+bmap-mapped ranges, verifying each range's sha256 and the bmap's own
+checksum before the target is touched. The offline writer test
+proves the mapped ranges are byte-identical to `pc.img` and
+cross-checks them against `patch_curtin_bmap.py --verify`, the same
+oracle the patched curtin used. The write is unchanged at 2.28 GiB
+of the 4.9G apparent image; only the writer changed, and installs
+now take seconds rather than the ~40 s of the subiquity path.
+
+The upstream curtin PRs canonical/curtin#72 and #73 remain separate
+work for MAAS and other curtin users; nothing in the installer
+depends on them. This issue stays open for that upstream review and
+for the reinstall data-erasure decision (now tracked in
+20261004-installer.md), not for any installer implementation work.
+
+## 2026-12-09: superseded for the installer by the minimal flasher
+
+The flasher (20261209-minimal-installer-flasher.md) implements the bmap
+writer natively in Go; the patched curtin/subiquity path in this issue
+was the prototype. The installer no longer ships a subiquity snap, so
+the patch layer and the dd-zst whitelist patch are not part of the new
+build. The upstream curtin PRs canonical/curtin#72 and #73 remain
+useful for MAAS and other curtin users but no longer block the
+installer. The reinstall-hygiene and seed-floor notes above remain as
+recorded.

@@ -31,6 +31,10 @@ How much to read depends on the job:
 - building-kde.md — the KDE image: prebuilt releases and KDE-specific
   build notes. GNOME builders can skip it.
 - models.md — model assertions and signing keys used by the builds.
+- installer/README.md (in `installer/`) — the installer ISO: what the
+  flasher is, the medium layout, the build and its options, the QEMU
+  matrix, the install flow, first boot and reinstall. Read when
+  building or changing the installer, or when an install fails.
 
 ## Agent-facing internals (read on demand)
 

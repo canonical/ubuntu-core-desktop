@@ -93,6 +93,8 @@ installing Ubuntu Core Desktop.
 
 2. Should we use Subiquity or something else?
    DECISION - yes because Subiquity already works with ubuntu core.
+   Revised 2026-12-09: the minimal flasher does not use Subiquity; see
+   the decision section below.
 
 3. Does Ubuntu Core have anything that does what we want?
    - ubuntu-image allows you to build an image And pre-configure some
@@ -134,10 +136,52 @@ installs the minimal seed-only image produced by `build.sh --minimal
   ubuntu-boot/save/data and extends ubuntu-data to 58.35G (filling the
   disk) in that same boot, then seeds to the login prompt -- one reboot
   after the installer, no second reboot (UC26 canInstallAndRunAtOnce);
-- ISO is 3.7G, and the install no longer hashes the 2.1G embedded image
-  during the medium integrity check.
+- ISO is 3.7G. The medium integrity check deliberately still hashes the
+  2.1G embedded image: a damaged medium must fail before the target is
+  touched (the bmap range checks only fire during the write).
+
+## 2026-12-09: decision — replace the live environment with a flasher
+
+The installer only writes a prebuilt image; it does not use Subiquity's
+partitioning, LVM/ZFS/RAID, network or autoinstall features. The
+inherited live-server environment is therefore unnecessary weight:
+1.43 GiB of the 3.65 GiB ISO. Decision: replace it with a single-purpose
+initramfs flasher.
+
+- Boot: the signed Ubuntu kernel plus shim/GRUB (Secure Boot is
+  unchanged).
+- Live part: an initramfs with busybox-static, a static Go installer
+  and the storage/input kernel modules; no systemd, udev, Casper,
+  snapd, Python, cloud-init or Subiquity.
+- Payload: `/images/pc.img.zst` + `.bmap` on the same medium, streamed
+  through a native zstd + bmap writer with per-range sha256 checks.
+- Size: the ISO is about 2.35 GB (2.2 GiB): the 2.09 GiB image, a
+  30-50 MB initramfs, ~17 MB kernel and the boot files, instead of
+  3.65 GiB.
+
+The image write and first-boot flow do not change: the flasher writes
+the same mapped ranges, the installed disk boots, and snapd install
+mode creates ubuntu-boot/save/data on first boot. The boot medium is
+excluded from the target list, the old GPT/signatures are wiped the way
+curtin does, and the compressed image's sha256 is checked before the
+target is touched.
+
+Pass criteria are end-to-end, not a TUI screenshot: install in QEMU,
+boot the installed disk to the login prompt, reinstall over a used
+disk, abort on a corrupt image before touching the target, Secure Boot
+under OVMF with the Microsoft keys, and the serial console. Hardware
+coverage must include VMD/NVMe, AHCI, USB and virtio.
+
+This supersedes the from-scratch Ubuntu live environment
+(20261207-installer-build-from-archive.md) and the no-snapd Subiquity
+path; both are no longer needed. The target's first-boot wizard, seed
+sizing and product integration are unchanged. The flasher work is
+tracked in 20261209-minimal-installer-flasher.md.
 
 Remaining before this is a product installer:
+
+The items below were the remaining work for the Subiquity remaster; the
+2026-12-09 flasher supersedes the live-environment parts.
 - reboot UX: casper already handles this -- "Reboot Now" prints
   "Please remove the installation medium, then press ENTER" and waits
   for the medium to go before rebooting. Verified clean end to end
@@ -166,3 +210,33 @@ Remaining before this is a product installer:
 - product integration: the installer build currently lives in the
   installer-iso worktree and consumes a pc.img path; the imagecraft/
   build.sh output interface is still to be settled.
+
+## 2026-12-10: flasher passed the QEMU matrix; product items remain
+
+The minimal flasher (20261209-minimal-installer-flasher.md) now
+installs and boots end to end in QEMU: clean UEFI install, Secure
+Boot under OVMF with the Microsoft keys, reinstall over a used disk,
+abort on a corrupt medium before the target is touched, boot-medium
+exclusion, the serial console and the BIOS entry. It ships on a
+2.12 GiB ISO with a ~20 MB live part
+(20261208-installer-iso-size.md), so the download-size goal is met as
+well.
+
+Remaining before this is a product installer:
+
+- real-hardware VMD/NVMe validation. QEMU covers virtio, AHCI and
+  the emulated USB paths only; the Intel VMD/NVMe path has not been
+  run on a physical machine.
+- arm64 timing. The measured write and first-boot times are amd64
+  only; the flasher build and the matrix need repeating on arm64.
+- installer language and minimum target disk size: the flasher is
+  English-only v1 and checks the target against the image size, but
+  neither the language list nor the minimum-disk product answer has
+  been decided.
+- the reinstall data-erasure decision: a reinstall leaves the old
+  filesystems' data outside the written ranges (see
+  20261111-installer-bmap-write-optimization.md). Keep it or add an
+  explicit erase option.
+
+The docs and default build now point at the flasher, and the remaster
+scripts were removed on 2026-12-10.

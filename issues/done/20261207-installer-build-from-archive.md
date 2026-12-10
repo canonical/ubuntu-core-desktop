@@ -82,9 +82,10 @@ it.
 
 1. **ubuntu-image classic** (the builder the project already knows):
    builds a classic image from a model/seed, which would make the live
-   environment ours. The earlier attempt is parked (`installer/image_data/`
-   templates) because it needs Snap Store access for the subiquity snap.
-   That constraint is about the store, not the design.
+   environment ours. An earlier attempt was parked because it needs Snap
+   Store access for the subiquity snap; its image definition and ISO
+   assembly script were removed with the dead installer path (they are
+   in git history). That constraint is about the store, not the design.
 2. **imagecraft** (the newer image builder the image pipeline is moving
    to; see the imagecraft PR #95 parity note). If it can emit installer
    media / a live ISO, it is the most consistent choice with the rest of
@@ -127,8 +128,9 @@ it.
 
 - Secure Boot: signed shim/grub/kernel from the archive, verified with
   OVMF's Microsoft keys and the unsigned negative control.
-- Size: ~2.6-3.0G (2.1G image + under 1G live env), under the FAT32
-  limit.
+- Size: 2.09 GiB compressed image + a live env under 0.8 GiB,
+  targeting an ISO of 3.0-3.2 GiB; the measured budget and the
+  size-reduction options are in 20261208-installer-iso-size.md.
 - Reproducibility: pin the package set (snapshot mirror) and record the
   manifest on the ISO; the live env's subiquity/curtin versions must be
   known and reported.
@@ -152,3 +154,18 @@ it.
   take from packages rather than owning it ourselves?
 - How do we track upstream subiquity/curtin changes without inheriting
   the whole server environment?
+
+## Resolution (2026-12-09): superseded by the minimal flasher
+
+No from-scratch Ubuntu live environment will be built. The 2026-12-09
+decision in 20261004-installer.md replaces the live environment with a
+single-purpose initramfs flasher
+(20261209-minimal-installer-flasher.md): the installer only writes the
+prebuilt image, so there is no live rootfs to own, no Subiquity snap to
+seed, and no Casper layer chain.
+
+The facts in this issue remain useful: the Secure Boot correction
+(signed shim/GRUB/kernel are public packages), the live-environment
+requirements, the test matrix and the size analysis fed the flasher
+design. The flasher's initramfs is built from the archive's signed
+kernel and busybox packages rather than a full Ubuntu rootfs.

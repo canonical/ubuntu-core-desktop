@@ -4,7 +4,9 @@ A VM that cleanly reboots every ~12-15s (not a kernel panic) is normally
 the recovery/initramfs environment failing to hand off to the installed
 system. Symptoms to look for in the boot log:
 
-- `error: no such device: ubuntu-boot.` in GRUB output.
+- `error: no such device: ubuntu-boot.` in GRUB output. On a fresh
+  install's FIRST boot this is expected (the partition is created by
+  that boot); repeated on every boot it is a boot loop.
 - Repeated `Expecting device dev-disk-snapd-disk.device` with no
   subsequent successful switch-root.
 - `snapd_recovery_mode` cycling between `install` and `run` without ever
@@ -100,16 +102,15 @@ blocks auto-refresh instead (worse trade) — don't reach for it as a fix.
   as a fixed-size VM disk (no room for the first-boot partitions);
   resize it first, or convert to qcow2 (`qemu-img convert` then
   `qemu-img resize`), which works directly.
-- Installing a minimal image with the ISO installer (2026-12-07: 2.45G
-  written for a 4.9G image) and rebooting once is verified end to end:
-  first boot created boot 750M / save 32M / data 58.35G (ext4 resized
-  too) and seeded in the SAME boot. On reboot the installer does NOT
-  reset directly: casper prints "Please remove the installation medium,
-  then press ENTER" -- remove the medium FIRST, then press ENTER, or
-  the shutdown wedges (the live session still has /cdrom and its
-  squashfs loops, and casper-stop reads from the medium at shutdown;
-  see LP #2169202 and LP #2169209). A wedge there says nothing about
-  the installed disk: it boots fine in a fresh QEMU.
+- Installing a minimal image with the installer ISO (the flasher) and
+  rebooting once is verified end to end: the write covers only the
+  mapped ranges (2.28 GiB of a 4.9G image) and first boot creates boot
+  750M / save 32M / data to the end of the disk (ext4 resized too) and
+  seeds in the SAME boot. The first boot's GRUB prints "error: no such
+  device: ubuntu-boot." once, before that boot creates the partition —
+  expected, not a failure. If a post-install reboot run does wedge, the
+  installed disk is still fine: boot it in a fresh QEMU (convert the
+  qcow2 and resize it if it was written to a smaller target).
 - FDE (`storage-safety: prefer-encrypted`): without a TPM the build
   falls back to the unencrypted flow and boots fine. With swtpm in
   QEMU, the boot died silently after TPM measurement (systemd-stub used
