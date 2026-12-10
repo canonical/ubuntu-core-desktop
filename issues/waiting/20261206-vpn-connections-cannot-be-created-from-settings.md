@@ -1,6 +1,7 @@
 ---
 upstream: https://github.com/canonical/network-manager-snap/pull/88
 waiting_since: 2026-12-07
+upstream_merged: 2026-12-09
 ---
 
 # VPN connections cannot be created from Settings
@@ -52,6 +53,28 @@ Not working yet:
 - Profiles created with `nmcli` by the user do not get the copying
   (`NM_CERT_PATH` is set only by the Settings launcher), and other VPN
   plugins would each need the same importer change.
+
+## Upstream status (2026-12-10): merged, not released
+
+PR #88 was merged into `snap-26` on 2026-12-09 (merge commit
+`a8f9bdae`), so patches 0004 (supplementary groups), 0005
+(cert-directory permissions) and 0006 (repair of a 0600 directory left
+behind by an earlier boot) are upstream now.
+
+No channel serves a build that contains them: `26/stable`,
+`26/candidate` and `26/beta` all serve 1.54.3-2 (revision 1074,
+2026-08-19) and `26/edge` serves 1.54.3-2-dev (revision 1071,
+2026-06-01), all built before the merge.
+
+Consequence: an image built from the model without a local
+`--network-manager-snap` still bakes revision 1074, so on a published
+image the GUI path is still broken for private VPN connections with
+certificate files. Everything verified above used a locally built
+snap.
+
+Waiting on: a `network-manager` release containing the merge (publish
+it to `26/stable`). The other follow-ups below are local work and are
+not blocked on this.
 
 ## How the pieces fit (background, all verified)
 
@@ -546,9 +569,9 @@ to 0700 and the connection still comes up.
   `desktop` plug on Settings, then drop `home`.
 - Fix the `'.'` portal app id for session-snap apps.
 - USB sticks / removable media for imports.
-- Push all local commits; release the network-manager snap (patches
-  0004/0005) to `26/stable`; upstream the NM patches and the snapd
-  seccomp change.
+- Push all local commits; release the network-manager snap (the merge
+  of #88) to `26/stable`. The NM patches are upstream now; the snapd
+  seccomp change was dropped (0004 never calls `setgroups()`).
 - Send `0001-import-copy-referenced-files-next-to-the-profile.patch`
   to GNOME/NetworkManager-openvpn. It is prepared (commit `d8984ac` on
   tag 1.12.5 in a scratch clone) but deliberately not submitted: it

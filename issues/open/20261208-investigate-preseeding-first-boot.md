@@ -360,8 +360,54 @@ The arm64 preseeded image built and published in CI (run
 running plasmashell") and the preseeded KDE image was published. The
 one-shot arm64 tier B gate (`48410222253`) builds and boots a
 preseeded key-variant image to validate the wizard session; it is
-dispatch-only because a TCG boot is slow, and it was still running
-when this note was written.
+dispatch-only because a TCG boot is slow. It FAILED on 2026-12-10; the
+next section has the evidence. The image was built with `--preseed`
+but the boot cold-seeded for ~23 minutes, so the run did not validate
+a preseeded boot at all, and the initial-setup shell crash-looped.
+Treat arm64 preseeding as built but not yet gate-verified.
+
+## arm64 tier B gate failure (2026-12-10)
+
+Run `48410222253`, job `148683461849`: the image built in 3.5 min with
+`--preseed --preseed-sign-key test` (the workflow's tier B
+invocation), the boot step ran ~4 h and failed. Two separate findings
+from the uploaded serial log:
+
+1. The preseed was not applied. The boot cold-seeded:
+   `snapd.seeded.service` was still running at 9 min 50 s and
+   finished ~1390 s (~23 min) into the boot, then
+   `gdm-homedirs.service` started. A preseeded boot unpacks
+   `preseed.tgz` in the initramfs and reaches `snapd.seeded` in
+   ~17-19 s (see the measurements above), so this boot ran the
+   ordinary seed change. Why is not recorded: the serial log has no
+   initramfs/`snap-bootstrap` output and the run uploaded no journal
+   or `snap changes` output (the job failed before the evidence
+   capture). It may be the preseed assertion being rejected against
+   the model, or the build not actually passing the flag through;
+   both need a local reproduction with a journal.
+2. The initial-setup shell crash-looped. As soon as GDM started the
+   wizard session:
+
+       Process 9110 (gnome-shell) of user 60578 terminated abnormally
+         without generating a coredump
+       Failed to start org.gnome.Shell@initial-setup.service
+       Failed to start dbus.service - D-Bus User Message Bus
+       ... (six times, ~1 s apart)
+
+   and the same sequence repeats every ~90 s with a new transient uid
+   (60578, 60579, 60580, 60581, 60582, 60583). The wizard session
+   never stays up, so the gate's "wizard session on seat0" and
+   `ubuntu_init running` assertions cannot pass.
+
+The crash loop is not a preseed regression: this boot took the
+cold-seed path. No amd64 gate boots the wizard either (the GNOME gate
+builds `--user gate --autologin`), so the same crash can exist on
+amd64 unnoticed; reproducing it there is the next step. Related but
+different crashes: `20261120-flutter-wizard-chord-off-segv.md`
+(ubuntu_init segfaults on screen-reader chord off) and
+`20261120-first-boot-session-startup-errors.md` (the wizard session's
+teardown burst); neither covers a gnome-shell crash loop with no
+input.
 
 ## Asserted-snap blocker (still open for the published path)
 
@@ -495,7 +541,9 @@ The gate was correct to assert the session, not just GDM: the earlier
   a first-boot-compiled one (see the caveat above).
 - KDE and arm64: implemented 2026-12-09. The one-shot arm64 gate is
   still the only arm64 session validation, because per-push TCG boots
-  are too slow; consider a scheduled arm64 gate instead.
+  are too slow; consider a scheduled arm64 gate instead. Its first run
+  failed (cold seed despite `--preseed`, plus an initial-setup
+  gnome-shell crash loop); see "arm64 tier B gate failure" above.
 - CI/Workshop: whether the workflow's runner and a Workshop container
   can loop-mount (they run as root, so likely; a privileged container
   may still need loop nodes + device-cgroup permission, see above).
@@ -528,9 +576,12 @@ Preseeding is the CI/release default for all three published images
 - **`--apparmor-features-dir`**: implemented for GNOME amd64/arm64 and
   KDE amd64; the tool supports both architectures. The profile-set diff
   remains a follow-up.
-- **arm64 session gate**: the one-shot `boot-gate-arm64.yml` tier B now
+- **arm64 session gate**: the one-shot `boot-gate-arm64.yml` tier B
   builds a preseeded key-variant image and validates the wizard
-  session. Consider scheduling it; per-push TCG boots are too slow.
+  session, but its first run (2026-12-10) failed: the boot cold-seeded
+  for ~23 min despite `--preseed`, and the initial-setup `gnome-shell`
+  crash-looped. arm64 preseeding is therefore not gate-verified yet.
+  Consider scheduling the gate; per-push TCG boots are too slow.
 - **asserted/published path**: the fork's `org.a11y` deny still blocks
   an asserted accessibility provider. Decide between the store
   declaration request and dropping the deny (the search for a
