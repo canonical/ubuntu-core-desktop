@@ -2039,6 +2039,18 @@ unsquashfs -no-progress -d "${BUILD_DIR}/squashfs-root" "${base_snap}"
 if [[ ${desktop} == gnome ]]; then
     assert_single_a11y_bus_provider "${BUILD_DIR}/squashfs-root"
 fi
+# The systemd user manager reads /etc/environment.d/*.conf when it
+# starts, before any user service. The pipewire snap keeps its socket
+# under /run/user/<uid>/snap.pipewire, and the session helper publishes
+# PIPEWIRE_RUNTIME_DIR only once the desktop session is up - too late
+# for user services that start at default.target (e.g. snap.myna.myna
+# on a cold boot). Set it here so every user service inherits it from
+# the manager. ${XDG_RUNTIME_DIR} is expanded by systemd's environment
+# generator, not by this shell (hence the quoted heredoc).
+mkdir -p "${BUILD_DIR}/squashfs-root/etc/environment.d"
+cat > "${BUILD_DIR}/squashfs-root/etc/environment.d/90-pipewire.conf" << 'EOF'
+PIPEWIRE_RUNTIME_DIR=${XDG_RUNTIME_DIR}/snap.pipewire
+EOF
 # Polkit 127 uses this socket-activated helper instead of requiring the
 # polkit-agent-helper-1 binary to be setuid root. /etc is seeded from the
 # factory writable tree, so enable the socket there for the first boot.
