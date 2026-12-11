@@ -2037,10 +2037,18 @@ fi
 # on a cold boot). Set it here so every user service inherits it from
 # the manager. ${XDG_RUNTIME_DIR} is expanded by systemd's environment
 # generator, not by this shell (hence the quoted heredoc).
-mkdir -p "${BUILD_DIR}/squashfs-root/etc/environment.d"
-cat > "${BUILD_DIR}/squashfs-root/etc/environment.d/90-pipewire.conf" << 'EOF'
+# /etc is seeded at first boot from the factory writable tree
+# (usr/share/factory/writable/system-data/etc), so write the file to
+# both the base rootfs and the factory seed.
+for environment_d_dir in \
+  "${BUILD_DIR}/squashfs-root/etc/environment.d" \
+  "${BUILD_DIR}/squashfs-root/usr/share/factory/writable/system-data/etc/environment.d"
+do
+  mkdir -p "${environment_d_dir}"
+  cat > "${environment_d_dir}/90-pipewire.conf" << 'EOF'
 PIPEWIRE_RUNTIME_DIR=${XDG_RUNTIME_DIR}/snap.pipewire
 EOF
+done
 # Polkit 127 uses this socket-activated helper instead of requiring the
 # polkit-agent-helper-1 binary to be setuid root. /etc is seeded from the
 # factory writable tree, so enable the socket there for the first boot.
