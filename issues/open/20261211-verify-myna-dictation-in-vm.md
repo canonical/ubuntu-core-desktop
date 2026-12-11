@@ -75,7 +75,44 @@ their review, merge and end-to-end verification.
   recipe; audio injection is proven; Myna packaging and
   `audio-record` behavior are the main unknowns. No existing
   issue covers Myna or IBus dictation.
+- 2026-12-11: Host-side reference tooling checked. `ffmpeg` with
+  the `flite` filter generates a 16 kHz mono WAV from text; a
+  2.8 s probe phrase was generated and `whisper-cli` with
+  `ggml-base.en` transcribed it exactly as "The quick brown fox
+  jumps over the lazy dog." This gives the VM test a known-good
+  synthetic-speech and reference-transcript pair.
 
 ## Findings and anomalies
 
-- (to be filled in as work proceeds)
+- 2026-12-11 audit of PR #44:
+  - arm64: real bug. The GTK cache helper and its tests
+    hardcode `x86_64-linux-gnu`; the snap builds for amd64 and
+    arm64. Derive the multiarch triplet from `SNAP_ARCH` or
+    `uname -m`.
+  - `GTK_IM_MODULE_FILE`: real bug. It is exported to the whole
+    session and published to the systemd user manager, but the
+    path is inside the session snap's private `SNAP_USER_COMMON`;
+    other snaps cannot read it and GTK 3 then loses all
+    loadable input-method modules. Keep the variable in the
+    session snap's own wrappers (`run.sh`, `run-gnome-shell.sh`)
+    and publish only `IBUS_ADDRESS_FILE` to the shared
+    environment.
+  - `gnome-46-2404` app-level plug versus the snap-global
+    layout: not a bug. `snap-update-ns` applies content mounts
+    before layout mounts, so the layout source is the real
+    module. Keep the app-level reference; only the launcher
+    reads the content directly.
+  - `ibus-service` removal and the greeter: not a bug. GNOME
+    Shell spawns its own `ibus-daemon`; the greeter runs the
+    real daemon with the default address under the gdm home.
+    Add a greeter smoke test if practical.
+  - Open risk: only `gnome-shell` has the `ibus-address` and
+    `ibus-cache` personal-files plugs. Other session apps and
+    external snaps get `IBUS_ADDRESS_FILE` in their environment
+    but cannot read `~/.config/ibus/bus` or connect to the
+    socket under `~/.cache/ibus` (the `home` interface denies
+    hidden directories). Whether this breaks the end-to-end
+    Myna flow is the key question for the VM test.
+  - CI does not run the new tests, and the arm64 job is skipped
+    on pull requests. Add a host-test step and fix the
+    non-executable `tests/snapcraft-ibus-wiring.sh` mode.
