@@ -518,6 +518,25 @@ connections.extend([
     ("firefox:desktop", f"{session}:desktop"),
     ("firefox:wayland", f"{session}:wayland"),
     ("firefox:x11", f"{session}:x11"),
+    # Myna dictation (both snaps come from the model): the client's
+    # inference backend is the parakeet provider snap and pipewire
+    # supplies audio. The HUD is Wayland-only and uses the session's
+    # wayland socket (the session snap exports it implicitly from the
+    # compositor apps' slot lists today; session PR #45 pins the
+    # declarations and adds a regression test). myna:desktop needs the
+    # gadget because the desktop interface's plug base declaration
+    # denies auto-connection to app-provided slots. x11 is deliberately
+    # not connected for Myna; the session's x11 slot is for X11 clients
+    # such as Firefox.
+    ("myna:backend", "myna-parakeet:provider"),
+    ("myna:pipewire", "pipewire:pipewire"),
+    ("myna:desktop", f"{session}:desktop"),
+    ("myna:wayland", f"{session}:wayland"),
+    # Parakeet is a store snap, so these auto-connect anyway; wiring them
+    # through the gadget keeps the grants independent of auto-connect
+    # policy.
+    ("myna-parakeet:hardware-observe", "system:hardware-observe"),
+    ("myna-parakeet:system-observe", "system:system-observe"),
     (f"{session}:wayland-client", f"{session}:wayland"),
     (f"{session}:dot-hidden", "snapd:personal-files"),
     (f"{session}:pictures-directory", "snapd:personal-files"),

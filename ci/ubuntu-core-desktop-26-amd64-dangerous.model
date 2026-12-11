@@ -79,7 +79,7 @@ snaps:
     name: bluez
     type: app
   -
-    default-channel: 24/stable
+    default-channel: 26/stable
     id: XRBwbVdB9HsebMqoM9H9SKw5DRAfc4is
     name: upower
     type: app
@@ -98,17 +98,27 @@ snaps:
     id: tBdYpKjXcW5farGGJaWiYXrxIwMVMtx5
     name: ubuntu-desktop-init
     type: app
+  -
+    default-channel: latest/edge
+    id: 4AW3BXBJoMUBcVNAD8IDv1GqY0dfkGsr
+    name: myna
+    type: app
+  -
+    default-channel: latest/edge
+    id: KAhS3MFXHSvvp5xo7jeU6ctvweA0Xq79
+    name: myna-parakeet
+    type: app
 storage-safety: prefer-encrypted
-timestamp: 2026-10-09T23:23:56Z
+timestamp: 2026-12-11T23:04:25Z
 sign-key-sha3-384: B55Ji_hfo6XxL5cQQpl6ONjVDelaVrcT-K-trKU1ZzzplG2q1mw-8aDRTWyXza5S
 
-AcLBcwQAAQoAHRYhBK1p6e/18ZZqDcT1BvlkgnR2/T1ZBQJqyXeMAAoJEPlkgnR2/T1ZkLwP/iTY
-9NbSTfY72ow4ukLMi5CFjF3illPnodUt5vyBB2Yj+srsFPUBlrhnsh+w025hrsESvFcZYTqJ9rzM
-jse4klEX5Q6eaaZLDCw0j5W6tY7bFLq15v6PeXuaPQLHMGjCxuHcdyQ4kDWo2wA+iNU9LgrHcB1o
-Mj0b0MRkQpVz37rGIaiAGoBCSXzldpqxo4NxfdaAkY+Usssr/XZYFWdIci7IY3VlRIYp9wlTcURf
-rDzlJKd7OdA8atMzPFcd5mpM26PDU6OCE9/lHjm6Cbr/LkqIjBKDcJLCtVVDif6k0KQLikHOzPYC
-JJp5kEl7C+z8anRV2Z3YjghYXXAbenKFl/HlCQoEsVBxJ4GDkURUxs/jgnDvbRMtVHWO7MPkdewm
-5jw63HnYoR42ij2ypy7zUC6bSjb5vacjaPN699m1r/f7d/jjeXBRHLmUOALn7PQxsCHf9qOi+wwR
-Q3j0wKDTbwJU1HFBX5bmGnBXhLpp8PuPWKd0Y3CJN3pBKuTPovvyQYGWaNHc6yojWGBWN01t4M4h
-/KMf/yq4B33Z0I+FaaV7jYObBZDCdn5jVianM06Lu1UIAvJcr1Dehp/9Q7mlNvzvP+bAmenNShEV
-atjl22xbK1prwaDMBah3yW29dBj0xSIzKhs9xPVEMp46HhZwKAomB4jxaTPlKjgCIU19XCPl
+AcLBcwQAAQoAHRYhBK1p6e/18ZZqDcT1BvlkgnR2/T1ZBQJrHIF5AAoJEPlkgnR2/T1Z+tkP/3WG
+l++Y9Vx451zrnBj7o49s+RmvwMxuyAwas22ETrBKPkRPragz1AIO22iMy0Zy+o5LAGZiqYPqakKW
+IwaTTt4Qyo8BaT5GcpArnUpJYxpWCZ2lk/DOxiXAV+noqnmm7oAncMGwGKahBVZFRW0cnB0VaEtC
+oHSyy3HOywjKSL9FmhQLDQFSDKAeYyex/7Yl5msGu9fk1L0HRh7U6ZoFS8YHR2ORsAh5yH4LNHST
+YycO7/Aa4WxlpzvSE/QLxY1U/43qoiWlPwDt7osC5HErm0pRB7yQUoHSk6/YCrI9epAsvC+SjpeB
+n/dW1xHnA9bRO2ikwwB8woSmDnYQ9GaDZ5RvvR07dCYlylz+LHK1nUy8xL879AbKE6TbRcx+KDdg
+AvYsqvjfhVlugmtBN5tFafJZA6k54ZSIohKQvm7l+sRIt+WvQwD8uIxJDaVPKD4oCnI0wp1/uMqK
+N6e1FJ/BeLJ3SaVwULmR8u4ce+vaN3GgkXf0zA1QVKzuT4VBSyQCbKjBQSGY1CjQEpFJZIzgBS76
+9+GbItnxy2TDW2uouhR/mcuqHBXJtqzkhAycxn1SltXo1aEUImctIYL+GOJ/KjKGLq9toOw4wMWH
+mWcgJKso2KjQ2KCQ3xw8/Lv8k3zLm2so/80buSKHLV6kWnVhH6kqb/SawB6k27DLR8xZZNZW
