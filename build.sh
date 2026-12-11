@@ -2031,6 +2031,54 @@ unsquashfs -no-progress -d "${BUILD_DIR}/squashfs-root" "${base_snap}"
 if [[ ${desktop} == gnome ]]; then
     assert_single_a11y_bus_provider "${BUILD_DIR}/squashfs-root"
 fi
+# The base's etc/netplan/00-snapd-config.yaml matches en*/eth* with
+# dhcp4: true and no renderer, so netplan defaults to the networkd
+# backend and systemd-networkd leases the interface early in boot.
+# NetworkManager (a snap) starts minutes later, takes the device over and
+# networkd drops the lease -- but netplan wrote no NM profile, so NM has
+# nothing to activate and a first boot can end with no IPv4 address at
+# all. This image is NetworkManager-managed, so say so explicitly in the
+# netplan definitions: netplan then generates no networkd unit and
+# networkd never touches the interface. /etc is seeded from the factory
+# writable tree on first boot, so patch the squashfs copy and its factory
+# mirror (same dual-write pattern as /etc/ssh and /root above).
+netplan_configs=(
+  "${BUILD_DIR}/squashfs-root/etc/netplan/00-snapd-config.yaml"
+  "${BUILD_DIR}/squashfs-root/usr/share/factory/writable/system-data/etc/netplan/00-snapd-config.yaml"
+)
+for netplan_cfg in "${netplan_configs[@]}"; do
+  [[ -f ${netplan_cfg} ]] || {
+    echo "Missing expected netplan config: ${netplan_cfg}" >&2
+    exit 1
+  }
+done
+python3 - "${netplan_configs[@]}" <<'PYEOF'
+import re
+import sys
+
+for path in sys.argv[1:]:
+    with open(path) as f:
+        lines = f.readlines()
+    if sum(1 for line in lines
+           if re.match(r"^\s*renderer:\s*NetworkManager\s*$", line)) == 2:
+        continue  # already patched (idempotent for rebuilt base snaps)
+    if any(re.match(r"^\s*renderer:", line) for line in lines):
+        sys.exit("build.sh: unexpected renderer in %s; refusing to rewrite"
+                 % path)
+    out = []
+    added = 0
+    for line in lines:
+        out.append(line)
+        match = re.match(r"^(\s*)dhcp4:\s*true\s*$", line)
+        if match:
+            out.append("%srenderer: NetworkManager\n" % match.group(1))
+            added += 1
+    if added != 2:
+        sys.exit("build.sh: expected two dhcp4: true entries in %s, found %d"
+                 % (path, added))
+    with open(path, "w") as f:
+        f.writelines(out)
+PYEOF
 # Polkit 127 uses this socket-activated helper instead of requiring the
 # polkit-agent-helper-1 binary to be setuid root. /etc is seeded from the
 # factory writable tree, so enable the socket there for the first boot.
