@@ -112,6 +112,12 @@ transcript.
   recipe; audio injection is proven; Myna packaging and
   `audio-record` behavior are the main unknowns. No existing
   issue covers Myna or IBus dictation.
+- 2026-12-11: Fixes for #44 pushed as four commits by Chris on
+  top of Gabriele's three unchanged commits: `b6bc5d1` (arm64
+  triplet), `40ae367` (GTK module cache leak), `b2e5762` (wiring
+  test mode), `5a3e3dd` (keep the cache out of the shell
+  environment). PR head is `5a3e3dd`; host tests pass; an
+  independent verifier is running.
 - 2026-12-11: Host-side reference tooling checked. `ffmpeg` with
   the `flite` filter generates a 16 kHz mono WAV from text; a
   2.8 s probe phrase was generated and `whisper-cli` with
