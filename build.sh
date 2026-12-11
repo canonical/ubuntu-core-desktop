@@ -203,6 +203,12 @@ Optional:
                               that themselves).
   --debug                     Verbose kernel/snapd console logging
                               instead of the quiet default.
+  --bake-coredumps            Allow core dumps in the image: install a
+                              coredump.conf.d drop-in (Storage=external)
+                              and DefaultLimitCORE=infinity so a crashing
+                              service or session shell leaves a core in
+                              /var/lib/systemd/coredump. Diagnostic only;
+                              off by default.
   --allow-store-asserted-snaps
                               Keep the store assertions when a local
                               --snap input is matched to a store revision
@@ -1410,6 +1416,7 @@ orig_args=("$@")
 
 cmdline_extra=''
 debug=0
+bake_coredumps=0
 autologin=0
 user=""
 password=""
@@ -1448,6 +1455,7 @@ while [[ $# -gt 0 ]]; do
             exit 0
             ;;
         --debug) debug=1; shift ;;
+        --bake-coredumps) bake_coredumps=1; shift ;;
         --autologin) autologin=1; shift ;;
         --desktop) desktop="$2"; shift 2 ;;
         --arch) arch="$2"; shift 2 ;;
@@ -2410,6 +2418,26 @@ EOF
     mkdir -p "${systemd_dir}/multi-user.target.wants"
     ln -sfn ../provision-user-home.service \
       "${systemd_dir}/multi-user.target.wants/provision-user-home.service"
+  done
+fi
+
+# --bake-coredumps: a session shell runs under the systemd user
+# manager, which inherits RLIMIT_CORE from PID 1 (0), so the limits.d
+# entries that cover PAM sessions never apply to it and the kernel
+# writes no core. The image's own coredump.conf.d/ubuntu-core.conf
+# sets Storage=none; a zz- drop-in sorts after it (and after the
+# factory copy is seeded).
+if [[ ${bake_coredumps} == 1 ]]; then
+  for coredump_root in \
+    "${BUILD_DIR}/squashfs-root" \
+    "${BUILD_DIR}/squashfs-root/usr/share/factory/writable/system-data"
+  do
+    mkdir -p "${coredump_root}/etc/systemd/coredump.conf.d" \
+      "${coredump_root}/etc/systemd/system.conf.d"
+    printf '[Coredump]\nStorage=external\nProcessSizeMax=2G\n' \
+      > "${coredump_root}/etc/systemd/coredump.conf.d/zz-coredumps.conf"
+    printf '[Manager]\nDefaultLimitCORE=infinity\n' \
+      > "${coredump_root}/etc/systemd/system.conf.d/zz-coredumps.conf"
   done
 fi
 
