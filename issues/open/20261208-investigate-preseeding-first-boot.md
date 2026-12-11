@@ -450,6 +450,28 @@ screen-reader chord off) and
 `20261120-first-boot-session-startup-errors.md` (the wizard session's
 teardown burst); neither covers a gnome-shell SEGV at session start.
 
+## Gate status (2026-12-11): plumbing fixed, two real bugs found
+
+The gate now gets past its own plumbing and reaches the assertions:
+build, boot, SSH, seeded run mode, the snap set, the variant base,
+`modeenv mode=run`, single boot and a store install/remove all pass.
+It fails on the wizard for a real reason, and sometimes earlier on the
+network:
+
+- the arm64 initial-setup shell crashes inside SpiderMonkey GC
+  (`MOZ_RELEASE_ASSERT(CurrentThreadCanAccessRuntime)`), GDM retries
+  and then gives up: `20261211-arm64-wizard-shell-gc-crash.md`;
+- a first-boot race between systemd-networkd and NetworkManager can
+  leave the guest with no IPv4 address:
+  `20261211-first-boot-networkd-networkmanager-race.md`.
+
+Gate changes live on branch `arm64-gate-diag` (not merged): serial
+console diagnostics on failure (`ci/serial-diag.py`, root password,
+socket chardev), a 45-minute no-IPv4 checkpoint, the pager fix, the
+seat0 session selection, the `journalctl --list-boots` header fix, the
+`cowsay` -> `jq` store probe, and `build.sh --bake-coredumps` for
+crash evidence.
+
 ## Asserted-snap blocker (still open for the published path)
 
 The builder keeps *local* `--snap` inputs unasserted, which is what the
