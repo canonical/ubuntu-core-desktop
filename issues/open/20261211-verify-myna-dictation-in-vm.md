@@ -124,6 +124,16 @@ transcript.
   `ggml-base.en` transcribed it exactly as "The quick brown fox
   jumps over the lazy dog." This gives the VM test a known-good
   synthetic-speech and reference-transcript pair.
+- 2026-12-11: Independent verification: REQUEST CHANGES. The
+  arm64 and GTK_IM_MODULE_FILE findings are confirmed; the
+  content plug/layout and greeter questions are cleared. New
+  gap: the session snap's private XDG dirs leak to
+  shell-launched external apps (cache/config hygiene; GTK's IM
+  cache itself uses GTK_IM_MODULE_FILE or the compiled-in path).
+  Follow-up: unset the XDG dirs for the shell, extend the scope
+  test, add CI host tests and update the stale PR body. Known
+  limitation: other session-snap apps that spawn external
+  children; a snapd-level XDG override is a follow-up.
 
 ## Findings and anomalies
 
@@ -163,3 +173,27 @@ transcript.
   - CI does not run the new tests, and the arm64 job is skipped
     on pull requests. Add a host-test step and fix the
     non-executable `tests/snapcraft-ibus-wiring.sh` mode.
+- 2026-12-11 independent verifier (PR #44 at `5a3e3dd`):
+  - REQUEST CHANGES. The arm64 and GTK_IM_MODULE_FILE fixes
+    are correct and tested; the app-level plug/layout and
+    greeter questions are cleared.
+  - XDG leak: the snapcraft global environment sets
+    `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and
+    `XDG_STATE_HOME` to the session snap's private
+    `SNAP_USER_COMMON`; shell-launched external apps inherit
+    them and cannot read or write the paths. GTK's IM module
+    cache is not affected (it uses `GTK_IM_MODULE_FILE` or the
+    compiled-in path), but the external apps' caches and
+    config are. Fix: unset the four XDG dirs in
+    `run-gnome-shell.sh` for the normal user session; the
+    shell's own HOME is its `SNAP_USER_DATA`, so its dirs
+    remain writable.
+  - Test gap: `tests/ibus-env-scope.sh` did not set or check
+    the XDG dirs; add a shell to external-app case.
+  - Residual: other session-snap apps (Nautilus,
+    gnome-control-center) that spawn external children can
+    still pass the session snap's XDG dirs; a complete fix
+    needs snapd to override the XDG dirs per target snap.
+  - CI does not run the host tests; add a step to both jobs.
+  - PR body is stale (old GTK export description and test
+    names); update before merge.
