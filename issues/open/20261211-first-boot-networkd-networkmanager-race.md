@@ -54,6 +54,67 @@ the lease is lost when NM takes over.
 The netplan file ships in the base snap (core-base-desktop), so the
 fix belongs there, not in this repo's image scripts.
 
+## Fix (implemented)
+
+Canonical fix is in core-base-desktop, branch
+`fix/network-manager-default-renderer`, commit 0d1198f: the desktop
+variant ships
+`variants/desktop/static/etc/netplan/00-default-nm-renderer.yaml` with
+
+    network:
+      renderer: NetworkManager
+
+`hooks-build/100-factory-files.build` already copies `/etc/netplan`
+into `/usr/share/factory/writable/system-data/etc/netplan`, so the
+renderer file is present in both the squashfs `/etc` and the factory
+tree seeded on first boot.
+
+Why this layer: the network-manager snap's `_switch_defaultrenderer`
+(`snap-common/bin/snap-config.sh:152`) writes exactly this file, but
+calls `netplan Apply` only when it creates the file. On first boot the
+install-time configure hook returns before Apply, and the retry when
+the daemon starts skips it because the file already exists. Shipping
+the file in the base means netplan's boot-time generator sees
+NetworkManager as the renderer before NM starts: no networkd unit is
+generated, networkd never leases the interface, and NM's own netplan
+profile exists when the daemon starts. Networkd is not disabled (see
+docs/diagnostics-methodology.md, "Do not disable networkd as a fix").
+
+Image-repo note: branch `fix/arm64-network-race` also carries commit
+c35cbdd, which patches the netplan files in `build.sh` while
+unpacking the base snap. That was a test harness only and is NOT the
+fix; do not merge that commit.
+
+Verification (2026-12-11, amd64/KVM): the patched desktop-variant base
+was built locally with `tools/build-variant.sh desktop`, then a fresh
+image was assembled with `build.sh --base-snap <patched base>` (no
+build.sh netplan patch) and booted twice from clean qcow2 overlays.
+Both first boots:
+
+- guest `netplan get` reports global `renderer: NetworkManager` and
+  the shipped `00-snapd-config.yaml` still has bare `dhcp4: true`
+  (no per-device renderer); `/etc/netplan` mtimes are the image build
+  time, not boot time;
+- `/run/NetworkManager/system-connections/netplan-all-en.nmconnection`
+  exists (netplan-generated) and NM activates `netplan-all-en`;
+- `networkctl status enp0s2` is `routable (unmanaged)`,
+  `/run/systemd/network/` is empty, and the networkd journal has only
+  `Link UP` / `Gained carrier` / `Gained IPv6LL` - no `Configuring
+  with 10-netplan...`, no `Unmanaging interface`, no `DHCP lease
+  lost`;
+- NM has `ipv4.method: auto`, gets 10.0.2.15/24 and
+  `default via 10.0.2.2 dev enp0s2`;
+- SSH on the forwarded port works (IPv4 up ~110 s after boot start,
+  when NM starts).
+
+No IPv4 before NM starts is expected with this design and is fine;
+the bug was that NM never got a profile after taking the device.
+
+Upstream follow-up: the network-manager snap should make its first
+boot reliable on its own (ship the renderer file, or apply netplan
+config unconditionally and adopt existing leases), so other bases get
+the fix too. Until then the desktop variant ships the file.
+
 ## Diagnostic
 
 The gate's fallback (`ci/serial-diag.py`) now captures `ip -br addr`,
