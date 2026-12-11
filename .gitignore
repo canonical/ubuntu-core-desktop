@@ -34,3 +34,6 @@
 # Per-machine Workshop instance state. The definitions under .workshop/
 # are source; this lock is created when the environment is launched.
 /.workshop.lock
+
+# Python bytecode
+__pycache__/

@@ -49,7 +49,7 @@ name: boot-gate-arm64
 #   single boot (one journal boot entry -- no transition/reboot), system
 #   running (degraded only for documented benign units), gdm active, the
 #   wizard session on seat0 (gnome-initial-setup + ubuntu_init running),
-#   the expected arm64 snap set, a store install (cowsay, then removed),
+#   the expected arm64 snap set, a store install (jq, then removed),
 #   and snap refresh --list. The "Initialize device" request-serial
 #   error/retry noise is EXPECTED on CI-built serial-less images and is
 #   reported, never gated on (it blocks nothing mode-related).
@@ -64,6 +64,19 @@ name: boot-gate-arm64
 # ubuntu-26.04-arm; see build-image.yaml and actions/runner-images
 # #14747). Tier A could run on either, but keeping both jobs on the same
 # validated 26.04-arm label keeps the firmware/qemu versions identical.
+#
+# Optional test snap overrides (tier B only, default off): the snap set
+# is normally the desktop-26-latest release assets. Setting
+# base_snap_url and/or runtime_snap_url replaces just that one snap with
+# a file fetched by curl -fL, so a test core26-desktop base or a test
+# gnome-desktop-runtime can be gated WITHOUT publishing it to shared
+# releases. base_snap_sha256 / runtime_snap_sha256 are verified with
+# sha256sum -c when given; a download failure or checksum mismatch
+# fails the job, and a sha256 supplied without its URL is rejected
+# rather than silently ignored. The release assets are still downloaded
+# first (desktop-26-latest must keep carrying them), then the override
+# replaces the file in snaps/. With every input empty, the downloaded
+# snap set is untouched, exactly as before these inputs existed.
 
 on:
   workflow_dispatch:
@@ -84,6 +97,36 @@ on:
           Dated release tag whose img.zst tier A boots.
         required: true
         default: gnome-arm64-20261108
+        type: string
+      base_snap_url:
+        description: >-
+          Optional tier B override: URL of a test core26-desktop base
+          snap, replacing core26-desktop-variant.snap. Empty keeps the
+          desktop-26-latest release asset.
+        required: false
+        default: ''
+        type: string
+      base_snap_sha256:
+        description: >-
+          Optional sha256 (64 hex chars) of base_snap_url; verified
+          with sha256sum -c when given.
+        required: false
+        default: ''
+        type: string
+      runtime_snap_url:
+        description: >-
+          Optional tier B override: URL of a test gnome-desktop-runtime
+          snap, replacing gnome-desktop-runtime.snap. Empty keeps the
+          desktop-26-latest release asset.
+        required: false
+        default: ''
+        type: string
+      runtime_snap_sha256:
+        description: >-
+          Optional sha256 (64 hex chars) of runtime_snap_url; verified
+          with sha256sum -c when given.
+        required: false
+        default: ''
         type: string
 
 permissions:
@@ -567,6 +610,87 @@ jobs:
             -p core26-desktop-arm64.snap -O snaps/core26-desktop-variant.snap --clobber
           ls -la snaps/
 
+      - name: Apply optional test snap overrides
+        # Default-off workflow_dispatch inputs (see the header): a test
+        # base and/or test gnome-desktop-runtime can be used without
+        # publishing to shared releases. With both URLs empty this step
+        # only reports and changes nothing, so the snap set stays
+        # exactly what the step above downloaded.
+        env:
+          BASE_SNAP_URL: ${{ inputs.base_snap_url }}
+          BASE_SNAP_SHA256: ${{ inputs.base_snap_sha256 }}
+          RUNTIME_SNAP_URL: ${{ inputs.runtime_snap_url }}
+          RUNTIME_SNAP_SHA256: ${{ inputs.runtime_snap_sha256 }}
+        run: |
+          set -euo pipefail
+
+          # apply_override <input-prefix> <url> <sha256> <dest>
+          apply_override() {
+            local name=$1 url=$2 want=$3 dest=$4 tmp rc sumfile
+            if [ -z "$url" ]; then
+              if [ -n "$want" ]; then
+                echo "::error::${name}_sha256 is set but ${name}_url is empty; refusing to ignore a checksum" >&2
+                exit 1
+              fi
+              echo "snap override (${name}): no URL; keeping the downloaded $dest"
+              return 0
+            fi
+
+            tmp="$dest.override-download"
+            rm -f "$tmp"
+            echo "snap override (${name}): downloading $url"
+            rc=0
+            curl -fL --retry 3 --retry-delay 5 --connect-timeout 30 \
+              -o "$tmp" -- "$url" || rc=$?
+            if [ "$rc" -ne 0 ]; then
+              rm -f "$tmp"
+              echo "::error::snap override (${name}): download failed (curl exit $rc): $url" >&2
+              exit 1
+            fi
+            if [ ! -s "$tmp" ]; then
+              rm -f "$tmp"
+              echo "::error::snap override (${name}): downloaded file is empty: $url" >&2
+              exit 1
+            fi
+
+            if [ -n "$want" ]; then
+              # sha256sum -c wants a 64-hex digest; reject anything else
+              # up front with a clear message instead of a parse error.
+              want=$(printf '%s' "$want" | tr 'A-F' 'a-f')
+              case "$want" in
+                *[!0-9a-f]*)
+                  rm -f "$tmp"
+                  echo "::error::${name}_sha256 is not a hex sha256: $want" >&2
+                  exit 1
+                  ;;
+              esac
+              if [ "${#want}" -ne 64 ]; then
+                rm -f "$tmp"
+                echo "::error::${name}_sha256 is not 64 hex characters: $want" >&2
+                exit 1
+              fi
+              sumfile="$tmp.sha256"
+              printf '%s  %s\n' "$want" "$tmp" > "$sumfile"
+              if ! sha256sum -c "$sumfile"; then
+                echo "::error::snap override (${name}): checksum mismatch for $url (want sha256 $want, got $(sha256sum "$tmp" | cut -d' ' -f1))" >&2
+                rm -f "$tmp" "$sumfile"
+                exit 1
+              fi
+              rm -f "$sumfile"
+            else
+              echo "::warning::snap override (${name}): no sha256 supplied; $url is used unverified"
+            fi
+
+            mv -f "$tmp" "$dest"
+            echo "snap override (${name}): replaced $dest with $url (sha256 $(sha256sum "$dest" | cut -d' ' -f1))"
+          }
+
+          apply_override base_snap "$BASE_SNAP_URL" "$BASE_SNAP_SHA256" \
+            snaps/core26-desktop-variant.snap
+          apply_override runtime_snap "$RUNTIME_SNAP_URL" "$RUNTIME_SNAP_SHA256" \
+            snaps/gnome-desktop-runtime.snap
+          ls -la snaps/
+
       - name: Generate the ephemeral CI keypair
         # Lives only on this runner; the PRIVATE key is never uploaded
         # as an artifact (only gate_key.pub is, for the record).
@@ -581,12 +705,22 @@ jobs:
         # wizard path is untouched since no --user is passed) and the
         # preseed flags, so this gate builds the same preseeded shape
         # the published image has.
+        #
+        # --root-password exists only for the serial fallback: when SSH
+        # never comes up (the 2026-12-10 failure), the gate logs in on
+        # ttyAMA0 and collects the guest state instead of failing with
+        # no evidence. The password is random per run and the image is
+        # never published.
         run: |
+          BOOTGATE_ROOT_PW="$(openssl rand -hex 16)"
+          echo "BOOTGATE_ROOT_PW=$BOOTGATE_ROOT_PW" >> "$GITHUB_ENV"
           TMPDIR=/mnt/tmp ./build.sh \
             --desktop gnome \
             --arch arm64 \
             --model-account-key ci/account-key.assert \
             --ssh-authorized-keys /mnt/bootgate/gate_key.pub \
+            --root-password "$BOOTGATE_ROOT_PW" \
+            --bake-coredumps \
             --base-snap snaps/core26-desktop-variant.snap \
             --gadget-snap snaps/pc-desktop.snap \
             --snapd-snap snaps/snapd.snap \
@@ -635,7 +769,14 @@ jobs:
           set -u
           cd /mnt/bootgate
           cp "$AAVMF_VARS" VARS.fd
-          rm -f serial.log qemu.log ssh-transcript.txt assertions.txt
+          rm -f serial.log serial.sock serial-diag.txt \
+            serial-diag-early.txt serial-diag-fail.txt qemu.log \
+            ssh-transcript.txt \
+            assertions.txt
+          # The serial console is a socket chardev with QEMU-side
+          # logging: serial.log keeps working exactly as before, and a
+          # client can still attach for the fallback diagnostics when
+          # SSH is unreachable.
           qemu-system-aarch64 $QEMU_ARGS \
             -drive if=pflash,format=raw,readonly=on,file="$AAVMF_CODE" \
             -drive if=pflash,format=raw,file=VARS.fd \
@@ -646,10 +787,25 @@ jobs:
             -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 \
             -device virtio-net-pci,netdev=net0,romfile= \
             -display none \
-            -serial file:serial.log \
+            -chardev socket,id=ser0,path=serial.sock,server=on,wait=off,logfile=serial.log \
+            -serial chardev:ser0 \
             > qemu.log 2>&1 &
           qpid=$!
           echo "qemu pid: $qpid"
+
+          # Fallback evidence when SSH is unreachable: log in on the
+          # serial console (root password baked by the build step) and
+          # dump addresses, sockets, failed units and the journal. The
+          # 2026-12-10 run failed on SSH with no guest state captured,
+          # which left the cause open.
+          serial_diag() {
+            local out="${1:-/mnt/bootgate/serial-diag.txt}"
+            echo "==> collecting guest diagnostics over the serial console ($out)"
+            python3 "$GITHUB_WORKSPACE/ci/serial-diag.py" \
+              /mnt/bootgate/serial.sock "$BOOTGATE_ROOT_PW" root 180 \
+              > "$out" 2>&1 || true
+            cat "$out" || true
+          }
 
           SSH=(ssh -i gate_key -p 2222 \
             -o StrictHostKeyChecking=accept-new \
@@ -675,6 +831,12 @@ jobs:
           }
 
           deadline=$((SECONDS + BOOT_BUDGET))
+          # Early checkpoint: DHCP and sshd are up within seconds of the
+          # interface appearing, so an hour without SSH means the guest
+          # has no usable network. Collect the evidence then and stop,
+          # instead of burning the whole 4-hour budget on a state that
+          # cannot change (the 2026-12-10 runs did exactly that).
+          early_check=0
           up=0
           while [ "$SECONDS" -lt "$deadline" ]; do
             if ! kill -0 "$qpid" 2>/dev/null; then
@@ -689,11 +851,20 @@ jobs:
               break
             fi
             echo "t=${SECONDS}s: ssh not up yet; serial: $(tail -c 300 serial.log 2>/dev/null | tr '\r' '\n' | tail -1)"
+            if [ "$early_check" = 0 ] && [ "$SECONDS" -ge 2700 ]; then
+              early_check=1
+              serial_diag /mnt/bootgate/serial-diag-early.txt
+              if ! grep -qE "inet (10|172|192)\." serial-diag-early.txt; then
+                echo "FINDING: guest has no IPv4 address after ${SECONDS}s; SSH cannot reach it"
+                exit 1
+              fi
+            fi
             sleep 30
           done
           [ "$up" = 1 ] || {
             echo "FINDING: sshd never came up within ${BOOT_BUDGET}s of boot"
             tail -100 serial.log || true
+            serial_diag
             exit 1
           }
 
@@ -734,6 +905,7 @@ jobs:
             rsh 'cat /var/lib/snapd/modeenv' || true
             rsh 'snap list' || true
             tail -100 serial.log || true
+            serial_diag
             exit 1
           }
 
@@ -741,17 +913,42 @@ jobs:
           # initial setup when no user accounts exist. The account may be
           # named gnome-initial-setup or gnome-initial-setup-<n> (GDM
           # creates a transient account), so the grep is a prefix match.
-          wizard=0; greeter=0; sessid=""
+          #
+          # The initial-setup shell can crash and be restarted (two
+          # SEGVs then success, reproduced locally), so every iteration
+          # re-reads the session list: a session id captured before a
+          # crash is gone by the time it is queried, and the 2026-12-10
+          # run failed on exactly that ("No session '18' known").
+          wizard=0; greeter=0; sessid=""; seat=""; gisetup=0; uinit=0
           wdeadline=$((SECONDS + 1800))
           while [ "$SECONDS" -lt "$wdeadline" ]; do
             sess="$(rsh 'loginctl list-sessions --no-legend 2>/dev/null' || true)"
             echo "--- sessions at t=${SECONDS}s:"; echo "$sess"
-            if echo "$sess" | grep -q 'gnome-initial-setup'; then
-              wizard=1
-              sessid="$(printf '%s\n' "$sess" | grep 'gnome-initial-setup' | awk 'NF {print $1}' | head -1)"
-              break
+            # The user manager also matches "gnome-initial-setup" with
+            # no seat; only the seat0 line is the session that runs the
+            # wizard shell.
+            sid="$(printf '%s\n' "$sess" | awk '$4 == "seat0" && /gnome-initial-setup/ {print $1; exit}')"
+            if [ -n "$sid" ]; then
+              seat="$(rsh "loginctl show-session $sid -p Seat" 2>/dev/null | head -1 || true)"
+              if [ -n "$seat" ] && [ "$seat" != "Seat=" ]; then
+                gisetup="$(rsh 'pgrep -fc "[g]nome-initial-setup"' | head -1 || true)"
+                # Exact comm (-x) on purpose: the launcher wrapper
+                # `sh -c 'until [ -S .../init.socket ]; do sleep 1;
+                # done; exec ... ubuntu_init'` carries "ubuntu_init" in
+                # its FULL command line, so pgrep -f (even with the [u]
+                # trick) still counts the wrapper after the real
+                # process dies -- runs 2/3 passed with only the wrapper
+                # alive. The wizard process's comm is ubuntu_init; the
+                # wrapper's comm is sh.
+                uinit="$(rsh 'pgrep -xc ubuntu_init' | head -1 || true)"
+                if [ "${uinit:-0}" -ge 1 ] 2>/dev/null; then
+                  wizard=1; sessid="$sid"
+                  break
+                fi
+              fi
+            elif printf '%s' "$sess" | grep -q 'gdm-greeter'; then
+              greeter=1
             fi
-            if echo "$sess" | grep -q 'gdm-greeter'; then greeter=1; fi
             sleep 30
           done
 
@@ -805,28 +1002,21 @@ jobs:
 
           # 3. wizard session on seat0: gnome-initial-setup session
           #    (loginctl session name == the transient wizard user) plus
-          #    ubuntu_init actually running. ubuntu_init is execed by
-          #    launch-desktop-provision-init only AFTER provd's
-          #    init.socket appears, so allow a few minutes of lag after
-          #    the session shows up. pgrep -f + [c]haracter-class: a bare
-          #    remote `pgrep -f ubuntu_init` matches its own sh -c
-          #    command line (false positive).
-          uinit=0; gisetup=0; seat=""
-          if [ "$wizard" = 1 ] && [ -n "$sessid" ]; then
-            udeadline=$((SECONDS + 300))
-            while [ "$SECONDS" -lt "$udeadline" ]; do
-              gisetup="$(rsh 'pgrep -fc "[g]nome-initial-setup"' | head -1 || true)"
-              uinit="$(rsh 'pgrep -fc "[u]buntu_init"' | head -1 || true)"
-              [ "$uinit" -ge 1 ] 2>/dev/null && break
-              sleep 15
-            done
-            seat="$(rsh "loginctl show-session $sessid -p Seat" | head -1 || true)"
+          #    ubuntu_init actually running. The wait loop above already
+          #    established both, re-reading the session list each round so
+          #    a crashed-and-restarted session cannot leave a stale id
+          #    behind. The ubuntu_init count is re-read here with exact
+          #    comm matching (pgrep -x): the launcher wrapper's sh -c
+          #    command line contains "ubuntu_init", so pgrep -f would
+          #    pass the gate with only the wrapper alive.
+          if [ "$wizard" = 1 ]; then
             case "$seat" in
               Seat=seat0) echo "PASS: wizard session on seat0 (id=$sessid)" ;;
               *) echo "FAIL: wizard session not on seat0 ($seat)"; failed=1 ;;
             esac
-            check "gnome-initial-setup running" "$( [ "$gisetup" -ge 1 ] 2>/dev/null && echo 1 || echo 0 )" 1
-            check "ubuntu_init running" "$( [ "$uinit" -ge 1 ] 2>/dev/null && echo 1 || echo 0 )" 1
+            uinit="$(rsh 'pgrep -xc ubuntu_init' | head -1 || true)"
+            check "gnome-initial-setup running" "$( [ "${gisetup:-0}" -ge 1 ] 2>/dev/null && echo 1 || echo 0 )" 1
+            check "ubuntu_init running" "$( [ "${uinit:-0}" -ge 1 ] 2>/dev/null && echo 1 || echo 0 )" 1
           elif [ "$greeter" = 1 ]; then
             echo "FAIL: greeter-only session on seat0; gnome-initial-setup wizard session never appeared"
             failed=1
@@ -866,23 +1056,27 @@ jobs:
 
           # 7. single boot: one entry in the journal (UC26 does NOT
           #    reboot install->run; two entries would be a finding)
-          boots="$(rsh 'journalctl --list-boots --no-legend | wc -l' | head -1 || true)"
+          # journalctl has no --no-legend (that is loginctl/systemctl);
+          # counting non-empty lines is the portable form.
+          boots="$(rsh 'journalctl --list-boots --no-pager | tail -n +2 | grep -c .' | head -1 || true)"
           check "single-boot (journalctl --list-boots entries)" "$boots" 1
 
           # 8. store install path: install a small public snap, then
-          #    remove it. Manual store ops are not gated by the
-          #    device-serial failure (only auto-refresh scheduling is).
-          if rsh 'timeout 900 snap install cowsay'; then
-            echo "PASS: store install cowsay"
-            rsh 'snap list cowsay' || true
-            rsh 'timeout 120 snap run cowsay Moo' || true
-            if rsh 'timeout 300 snap remove cowsay'; then
-              echo "PASS: store remove cowsay"
+          #    remove it. jq is strict, core24 (already in the image),
+          #    published for arm64. cowsay was used here until
+          #    2026-12-10 but does not exist in the store at all, so
+          #    that assertion could never pass.
+          if rsh 'timeout 900 snap install jq'; then
+            echo "PASS: store install jq"
+            rsh 'snap list jq' || true
+            rsh 'timeout 120 jq --version' || true
+            if rsh 'timeout 300 snap remove jq'; then
+              echo "PASS: store remove jq"
             else
-              echo "FAIL: snap remove cowsay"; failed=1
+              echo "FAIL: snap remove jq"; failed=1
             fi
           else
-            echo "FAIL: snap install cowsay"; failed=1
+            echo "FAIL: snap install jq"; failed=1
             rsh 'snap changes' || true
           fi
 
@@ -914,8 +1108,77 @@ jobs:
             echo "Initialize device changes: $initdev_total (errors: $initdev_err) -- expected CI retry noise, not gated on"
           } > assertions.txt
 
-          [ "$failed" = 0 ] || exit 1
+          if [ "$failed" != 0 ]; then
+            serial_diag /mnt/bootgate/serial-diag-fail.txt
+            exit 1
+          fi
           echo "TIER B VERDICT: PASS"
+
+          # ---- Pass-time diagnostics (never fail the run) ----
+          # The verdict is PASS at this point: everything below is
+          # evidence collection for a PASSING run. A transient
+          # org.gnome.Shell@initial-setup.service failure was seen on a
+          # passing run with no journal captured, leaving the cause
+          # open; every command goes through rsh with `|| true` so
+          # diagnostics can never turn the PASS above into a failure.
+          diag=/mnt/bootgate/pass-diag.txt
+          {
+            echo "pass diagnostics at $(date -u +%FT%TZ)"
+            echo "wizard session id: ${sessid:-none}  seat: ${seat:-none}  gnome-initial-setup procs: ${gisetup:-0}  ubuntu_init procs: ${uinit:-0}"
+            echo
+            echo "== coredumpctl list =="
+            rsh 'coredumpctl list --no-pager' || true
+            echo
+            echo "== coredumpctl info (head 200) =="
+            rsh 'coredumpctl info --no-pager | head -200' || true
+            echo
+            echo "== journal: first-session failure context (whole journal, head 300) =="
+            # Greps the WHOLE boot journal before any tail: runs 2/3
+            # showed Failed to start org.gnome.Shell@initial-setup.service
+            # plus a dbus burst early in boot, which the tail-200
+            # sections below would truncate away.
+            rsh 'journalctl -b --no-pager | grep -aE -B4 -A25 "Failed to start org.gnome.Shell@initial-setup|Failed to start dbus.service" | head -300' || true
+            echo
+            echo "== journal: org.gnome.Shell@initial-setup user unit (tail 150) =="
+            rsh 'journalctl -b --no-pager _SYSTEMD_USER_UNIT=org.gnome.Shell@initial-setup.service | tail -150' || true
+            echo
+            echo "== journal: warnings excluding provd noise (tail 200) =="
+            rsh 'journalctl -b --no-pager -p warning | grep -av "provd" | tail -200' || true
+            echo
+            echo "== journal: gdm unit (tail 200) =="
+            rsh 'journalctl -b --no-pager -u gdm | tail -200' || true
+            echo
+            echo "== journal: gnome-shell/initial-setup/SEGV/crash lines (tail 200) =="
+            rsh 'journalctl -b --no-pager | grep -iE "gnome-shell|initial-setup|SEGV|status=11|core-dump|terminated abnormally|GdmDisplay|maximum number" | tail -200' || true
+            echo
+            echo "== journal: full boot (tail 200) =="
+            rsh 'journalctl -b --no-pager | tail -200' || true
+            echo
+            echo "== sessions and shell processes =="
+            rsh 'loginctl list-sessions --no-legend; pgrep -a gnome-shell; pgrep -af "[u]buntu_init"' || true
+            echo
+            echo "== GDM home state =="
+            rsh 'ls -la /run/gdm3/home/ 2>&1; ls -la /run/gdm3/home/gnome-initial-setup*/desktop-provision 2>&1' || true
+            echo
+            echo "== network =="
+            rsh 'ip -br addr; ip route; snap run network-manager.nmcli device status 2>&1 | head -20; snap run network-manager.nmcli connection show 2>&1 | head -20' || true
+            echo
+            echo "== snap list (base + runtime) =="
+            rsh 'snap list core26-desktop gnome-desktop-runtime' || true
+            echo
+            echo "== libgjs/libmozjs loaded by gnome-shell processes =="
+            # The initial-setup shell runs as the transient GDM account
+            # gnome-initial-setup[-<n>]; print every gnome-shell pid
+            # with its user and loaded JS-engine mappings so the build
+            # in use is proven from the passing run too.
+            for p in $(rsh 'pgrep -f "[g]nome-shell"' || true); do
+              echo "--- gnome-shell pid $p"
+              rsh "ps -o pid=,user=,args= -p $p" || true
+              rsh "grep -E 'libgjs|libmozjs' /proc/$p/maps" || true
+            done
+          } > "$diag" 2>&1 || true
+          echo "pass diagnostics written to $diag ($(stat -c%s "$diag" 2>/dev/null || echo 0) bytes)"
+          tail -40 "$diag" || true
 
       - name: Upload tier B artifacts
         if: always()
@@ -924,8 +1187,12 @@ jobs:
           name: boot-gate-arm64-tier-b
           path: |
             /mnt/bootgate/serial.log
+            /mnt/bootgate/serial-diag.txt
+            /mnt/bootgate/serial-diag-early.txt
+            /mnt/bootgate/serial-diag-fail.txt
             /mnt/bootgate/qemu.log
             /mnt/bootgate/ssh-transcript.txt
             /mnt/bootgate/assertions.txt
+            /mnt/bootgate/pass-diag.txt
             /mnt/bootgate/gate_key.pub
           if-no-files-found: warn
