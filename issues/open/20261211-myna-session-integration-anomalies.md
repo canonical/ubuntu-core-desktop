@@ -24,6 +24,11 @@ The end-to-end verification in
   used.
 - Stale IBus sockets accumulate across reboots (the daemon uses a
   fresh UUID each start and does not clean old sockets).
+- `myna.install-shortcut` cannot read the session's dconf
+  database: it looks for `/home/<user>/.config/dconf/user`, but the
+  confined session keeps dconf in its private
+  `$SNAP_USER_COMMON/.config`. It prints "not touching keybindings"
+  and suggests binding the shortcut by hand.
 - Synthetic-voice ASR variance (`flite`) is not a delivery bug.
 
 ## Recommended fixes
@@ -40,6 +45,11 @@ The end-to-end verification in
   different app; not a product issue.
 - Stale sockets: have the session daemon remove old `dbus-*`
   sockets on start, or add a tmpfiles cleanup.
+- `install-shortcut`: use the session's dconf database (the
+  `gsettings` plug/service) instead of reading the real home's
+  `dconf/user` directly, or document the manual binding; the snap
+  ships no desktop file, so the app grid is not the intended entry
+  point.
 
 ## References
 
