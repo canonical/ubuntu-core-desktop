@@ -73,10 +73,11 @@ snap-seccomp to load libseccomp`) adds to
 /sys/kernel/security/apparmor/features/** r,
 ```
 
-with test assertions. CI `build-snap-desktop26` builds and publishes
-`snapd.snap` to `desktop-26-latest`; `build-snaps.sh sync` then
-picks it up (or `build-snap.sh ubuntu-core-desktop-snapd` builds
-from `local-sources/`).
+with test assertions. CI `build-snap-desktop26` built and published the fixed snapd
+snap as `2.76.3+g1790064.1790064` (sha256
+`a42eb9639600939268bdec8edb37eb50f7190a4a9f3d2d8addc7f2a92b508697`);
+`build-snaps.sh sync` picks it up (or `build-snap.sh
+ubuntu-core-desktop-snapd` builds from `local-sources/`).
 
 ## Verification
 
@@ -92,10 +93,15 @@ from `local-sources/`).
 - Live profile patch with the three rules plus
   `apparmor_parser -r`: the same command completes immediately and
   the app prints its normal message.
-- After the rebuilt snapd snap is installed and the profiles are
-  regenerated, re-run the command in the real terminal and confirm
-  `myna.install-shortcut`/the app launcher works; check the audit
-  log has no `libseccomp` or `cgroup.controllers` denials.
+- Installed the rebuilt snapd snap as revision x2 in the test VM;
+  snapd regenerated `snap.ubuntu-desktop-session.gnome-terminal-server`
+  with the new rules at 22:02:53. Re-running the `aa-exec` command
+  succeeds with no seccomp error and no timeout.
+- `snap run myna.install-shortcut` now reaches the app, but the app
+  cannot read `/home/chrb/.config/dconf/user` (the session dconf
+  lives in the session snap's private config) and suggests binding
+  the shortcut manually. That is a separate Myna/session integration
+  issue, not the snapd profile gap.
 
 ## References
 
