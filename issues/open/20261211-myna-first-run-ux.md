@@ -142,3 +142,13 @@ is implementing the server install/status and the modelctl
 percentage/change polling from `snapctl`, so the HUD shows an
 indeterminate "downloading ~700 MB" state. The int8 model only;
 the GPU stack is a later opt-in.
+
+### Merged
+
+- Session PR #45 merged as `42c898f` (rebase; author Chris). The
+  local source `local-sources/ubuntu-desktop-session-snap` is
+  fast-forwarded to `desktop/26` at `42c898f`. The cache
+  `snaps/ubuntu-desktop-session.snap` is still `c417f43`; the next
+  `build-snaps.sh sync --desktop gnome` rebuilds it with the
+  explicit slots.
+- Image PR #105 squashed to `f4172e0`; checks pending.
