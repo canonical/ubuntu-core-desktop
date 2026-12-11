@@ -97,6 +97,9 @@ ubuntu-core-desktop-snapd` builds from `local-sources/`).
   snapd regenerated `snap.ubuntu-desktop-session.gnome-terminal-server`
   with the new rules at 22:02:53. Re-running the `aa-exec` command
   succeeds with no seccomp error and no timeout.
+- After a cold boot with snapd x2, the terminal profile still
+  contains the rules, `snap run` under it succeeds, and the journal
+  has no `libseccomp` or `cgroup.controllers` denials.
 - `snap run myna.install-shortcut` now reaches the app, but the app
   cannot read `/home/chrb/.config/dconf/user` (the session dconf
   lives in the session snap's private config) and suggests binding
