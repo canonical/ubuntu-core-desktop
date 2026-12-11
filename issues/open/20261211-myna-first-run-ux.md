@@ -191,3 +191,31 @@ confirmation is not yet verified (the test VM shut down). The
 PRs #122 and #123 both touch `myna-snap/snap/snapcraft.yaml` in
 different sections; after one merges, the other may need a
 rebase. The Myna CI checks are still running.
+
+### First-run model install (PR #124, inference #485)
+
+Myna PR #124 (`4cb4e09`, mergeable, CI pending): the parakeet
+server installs `+model-parakeet-int8` on first start via
+`snapctl`, writes `model-status` (downloading/ready/error) beside
+`provider.env`, retries with backoff and never fails the seed; the
+orchestrator/HUD shows "Downloading speech model, ~700 MB…".
+Tests: 6 fake-snapctl dry runs, orchestrator/controller tests,
+shellcheck, ruff, i18n. Inference PR #485 (mergeable, green) adds
+`--no-install-components` to `use-engine`/`use-model` in the
+`canonical/inference-snaps` monorepo; the old CLI repo is
+archived. The parakeet snapcraft pins modelctl
+`v2.0.0-beta.14`, which predates the flag, but the hook fix in
+#122 writes the cache key directly and no longer calls
+`use-engine`, so the flag is not blocking the first-run path; bump
+it when a release with the flag exists.
+
+The parakeet snap needs a new edge release containing #122's hook
+fix and #124's server install before the final first-run image.
+
+### Image PR #105 artifact
+
+The GNOME arm64 image artifact is 2.227 GB; there is no evidence
+of the 812 MB model in the image. The old edge parakeet hook may
+download at first boot rather than seed, so the image-size
+constraint holds; the new parakeet release fixes the first-run
+notice/status. The GNOME amd64 image check is still running.
