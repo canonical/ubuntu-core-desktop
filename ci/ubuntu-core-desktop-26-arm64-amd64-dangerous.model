@@ -79,7 +79,7 @@ snaps:
     name: bluez
     type: app
   -
-    default-channel: 24/stable
+    default-channel: 26/stable
     id: XRBwbVdB9HsebMqoM9H9SKw5DRAfc4is
     name: upower
     type: app
@@ -98,17 +98,27 @@ snaps:
     id: tBdYpKjXcW5farGGJaWiYXrxIwMVMtx5
     name: ubuntu-desktop-init
     type: app
+  -
+    default-channel: latest/edge
+    id: 4AW3BXBJoMUBcVNAD8IDv1GqY0dfkGsr
+    name: myna
+    type: app
+  -
+    default-channel: latest/edge
+    id: KAhS3MFXHSvvp5xo7jeU6ctvweA0Xq79
+    name: myna-parakeet
+    type: app
 storage-safety: prefer-encrypted
-timestamp: 2026-11-08T21:04:49Z
+timestamp: 2026-12-11T23:04:25Z
 sign-key-sha3-384: B55Ji_hfo6XxL5cQQpl6ONjVDelaVrcT-K-trKU1ZzzplG2q1mw-8aDRTWyXza5S
 
-AcLBcwQAAQoAHRYhBK1p6e/18ZZqDcT1BvlkgnR2/T1ZBQJq8OPxAAoJEPlkgnR2/T1ZktEP+wcv
-U70wwbYPJ9eyw9Ra5hXS/MIdaWwRa/BNBgzTw39i/PD5odGtJbu/3PZpDEIB3OAno0IiZQKCJycG
-/PcMtAofLbyssylFrPbm9JOmUiAh8SicdgOyNXe5wSBSj1E9cNvinNASBrUQuRgb2/pYgXsIP66e
-Ar7xeb+nyM6CzVQn2dUvBWGO2k7Oc43UfxHFa/nvoCyG9/SNGsP5SEEtqHHa4U473M+A/dg8Moos
-eimWIsLOUTn8nMBP3GuqlZ/Ej1Nx4jEMP3MEywqT5eDqikd888dqIP0MKP8/Dfzzg1zEzEDD4Cim
-JWaPi467N01Q++g+RdiyaXXNAXdFbFC0OGl2dgamxDjcsNw5f3T5sBL+ZH5c2AGpiEpR+D7+eMkc
-gi1YV4wakfCAenx7KFgG00XiNtlvIEcQXQHGsdgM+qmhrVK5b8gXsBusH915mnMqPywtCes3cOv3
-zp076xTXuIqjz5Pg0/Gu+eM0wU/FlryE89oYEa0ktyRqQAGXcSICa11EU+IJcWrNUmwHsL0jFi5j
-fQa+83g96fRqjrhADSbV68nMRtVbYSUV5qNBtmTgJfuXhOyxUsOKPoTo7jljM/5CgRvEWN4foTJP
-K9/RYCGt990Azy4gdbh/Gh4QyuEs3/1lV+Gfnzjdgut6EU61m5vIn/mnYai14Mo/3weCB1K7
+AcLBcwQAAQoAHRYhBK1p6e/18ZZqDcT1BvlkgnR2/T1ZBQJrHIF5AAoJEPlkgnR2/T1Z8iIP/2sz
+IeqeH+teeEtL+gTSFUp2YhDHTrGTp6s5aCJDN0Ke+3VIxphThD+RLN65X8jCGWDxKxz2kvHITzjS
+m0XsPMgQXbiD70qCUzKu7n2s78dU7asOqO9cxK7+vWX4n9FlhHf0yxnxEs6HIfS1sgj0hnqEB68Z
+WPBPySFhXJlXh9QW0NCsnJqzFujahzw1CEx1bzxQBuCkXxzwd+B2Px8Rt+6Je0jbTuqXh/wN9kow
+q5ddP7/gK7O8tHi9Ix5DTRjQ6ntGYLcqame8+4V++g/udLzIBLv35xf387eya0Du/lX+/+k4LWLv
+VjGCZB129Qyqu5H4HuxUwrLWdw7DvI/jMfamPN0a7sLM3mJzA99G+YxEbgcDgWEDlc4exl0eszN0
+AknzyIrXPsvHm/i2NmvpTflpShPq/+i3XLE05lNOukxYOeVxSNBnOHfyvprsgK7L8d2HB3gvGKzy
+G1Fx3mCjkNygADswlmZVPVyV9mWkcZrp2P8kRzLOkHshefQc4L3KNtplgVC/anmo0lMDFiEvfcE/
+FDW5+3Wk9qEdItcQVsOdP2LCfFIgY9S/KZCw97/YUB+SmWVsLSDA3GLC4zErScErVxaOu27vRXj6
+mw4Lg0jXihgJpuTEhzxC2F1mee3dZfpJGSL4mMO+/hUFH0G0V4IiGT1TuqtkfuP7jTK/XsU0

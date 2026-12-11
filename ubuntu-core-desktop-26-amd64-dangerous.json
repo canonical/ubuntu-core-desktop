@@ -119,6 +119,18 @@
             "default-channel": "latest/candidate",
             "type": "app",
             "id": "tBdYpKjXcW5farGGJaWiYXrxIwMVMtx5"
+        },
+        {
+            "name": "myna",
+            "default-channel": "latest/edge",
+            "type": "app",
+            "id": "4AW3BXBJoMUBcVNAD8IDv1GqY0dfkGsr"
+        },
+        {
+            "name": "myna-parakeet",
+            "default-channel": "latest/edge",
+            "type": "app",
+            "id": "KAhS3MFXHSvvp5xo7jeU6ctvweA0Xq79"
         }
     ]
 }
