@@ -109,3 +109,36 @@ not need any of that.
   fix.
 - The test VM `10.77.0.88` is no longer reachable; the fresh-image
   verification will build and boot a new VM.
+
+### Session slots (PR #45)
+
+`be02f86` declares the session snap's `wayland` and `x11` slots
+explicitly and adds a host test; CI pending. Key finding: the
+session snap already had **implicit** slots from the app-level
+`slots:` lists, so `myna:wayland - -` meant unconnected, not
+missing. The gadget connection is the actual fix for the HUD.
+The x11 slot stays for X11 clients (Firefox); Myna is
+Wayland-only and does not connect it.
+
+### Image PR #105
+
+Squashed to one commit `f4172e0` (tree identical to the reviewed
+`cb2dfd0`): six Myna connections (backend, pipewire, desktop,
+wayland, parakeet observe), no model component, no `myna:x11`.
+Checks pending.
+
+### Model download study
+
+App Center/snapd.dart has no component support, so the model
+cannot be installed from App Center today. The parakeet server is
+the right installer: it is a root system daemon and can run
+`snapctl install +model-parakeet-int8`, writing a model-status
+file for the HUD. The install hook must **not** call
+`use-engine --auto`/`use-model` in a way that queues component
+installs into the seed change (GPU machines would pull the fp32 +
+CUDA components). The hook agent is fixing that; a separate agent
+is implementing the server install/status and the modelctl
+`--no-install-components` flag. snapd 2.76.3 exposes no
+percentage/change polling from `snapctl`, so the HUD shows an
+indeterminate "downloading ~700 MB" state. The int8 model only;
+the GPU stack is a later opt-in.
