@@ -2,14 +2,24 @@ name: boot-gate-arm64
 
 # One-shot arm64 boot gate (the final proof point of the arm64 image
 # pipeline): boot the published gnome-arm64 release under same-arch qemu
-# (TCG, no KVM on hosted arm64 runners) on ubuntu-26.04-arm and verify it
-# reaches a working wizard/greeter.
+# on ubuntu-26.04-arm and verify it reaches a working wizard/greeter.
+# The gate uses KVM when the runner exposes a usable /dev/kvm and falls
+# back to TCG otherwise; ci/arm64-qemu-accel.sh makes that choice.
 #
 # Deliberately workflow_dispatch-only, never per-push: a TCG boot is a
-# 10-60 min burn, so this is a reusable one-shot gate dispatched when a
-# new image release needs boot verification.
+# 10-60+ min burn, so this is a reusable one-shot gate dispatched when a
+# new image release needs boot verification. A KVM boot is minutes, but
+# the gate still builds and boots a full image and remains a release
+# check rather than a per-push test.
 #
-# Two tiers (selectable, default both, run in parallel as separate jobs):
+# Three tiers (selectable, default both = A+B, run in parallel as
+# separate jobs):
+#
+#   Tier P -- a cheap RUNNER PROBE, no image build: print the host arch,
+#   vCPUs, RAM/disk, /dev/kvm state, lscpu and dmesg, then run the same
+#   preflight the gate uses. Dispatch it before a full gate run to see
+#   whether a new runner (larger, Cobalt 200, self-hosted) exposes KVM
+#   and how many vCPUs it has.
 #
 #   MODE MODEL (verified 2026-11-09; record: mode-forensics.md in the
 #   core26-swap workspace): UC26 images boot DIRECTLY INTO RUN MODE on
@@ -54,6 +64,15 @@ name: boot-gate-arm64
 #   error/retry noise is EXPECTED on CI-built serial-less images and is
 #   reported, never gated on (it blocks nothing mode-related).
 #
+# Accelerator selection (gate tiers): ci/arm64-qemu-accel.sh checks
+# /dev/kvm, runs a 10-second KVM preflight and selects -accel kvm
+# -cpu host with a 60-minute boot budget when KVM initializes, or the
+# TCG path (-accel tcg,thread=multi -cpu cortex-a76, 240-minute budget)
+# otherwise. The guest gets min(nproc,16) vCPUs so a larger runner is
+# used when present; the standard 4-vCPU runner keeps -smp 4. The
+# qemu_accel input forces auto/kvm/tcg for gate tiers A/B; tier P
+# always probes auto so its report is meaningful.
+#
 # Fix cycles are for qemu args / firmware / assertions ONLY: if the
 # image itself fails to boot, that is a finding to report, not to paper
 # over.
@@ -62,8 +81,10 @@ name: boot-gate-arm64
 # with ubuntu-image, which SIGABRTs inside calculate_rootfs_size on the
 # 24.04 runners' du (the same reason the image job pins ubuntu-26.04 /
 # ubuntu-26.04-arm; see build-image.yaml and actions/runner-images
-# #14747). Tier A could run on either, but keeping both jobs on the same
+# #14747). Tier A could run on either, but keeping the tiers on the same
 # validated 26.04-arm label keeps the firmware/qemu versions identical.
+# A larger or self-hosted ARM64 runner can be wired in later; tier B
+# still needs a 26.04-compatible userland for ubuntu-image.
 #
 # Optional test snap overrides (tier B only, default off): the snap set
 # is normally the desktop-26-latest release assets. Setting
@@ -83,15 +104,29 @@ on:
     inputs:
       tier:
         description: >-
-          Which tier(s) to run: A = published image, serial milestones;
-          B = key-variant build, SSH assertions; both = parallel.
+          Which tier(s) to run: P = runner probe only (no image build);
+          A = published image, serial milestones; B = key-variant build,
+          SSH assertions; both = A+B in parallel.
         required: true
         default: both
         type: choice
         options:
+          - P
           - A
           - B
           - both
+      qemu_accel:
+        description: >-
+          Gate tiers A/B only: auto = KVM when /dev/kvm is usable, TCG
+          otherwise; kvm/tcg force the accelerator (kvm fails if KVM
+          cannot initialize). Tier P always probes auto.
+        required: false
+        default: auto
+        type: choice
+        options:
+          - auto
+          - kvm
+          - tcg
       release_tag:
         description: >-
           Dated release tag whose img.zst tier A boots.
@@ -133,51 +168,89 @@ permissions:
   contents: read
 
 env:
-  # Shared qemu machine shape for both tiers: -M virt with GICv3,
-  # virtio disk/NIC/GPU/rng, no display, serial (the machine's PL011 ->
-  # guest ttyAMA0) captured to a file. AAVMF (qemu-efi-aarch64) is the
+  # Gate tiers A/B share this qemu machine shape: -M virt with GICv3 and
+  # 8G guest RAM. The virtio disk/NIC/GPU/rng devices, display and serial
+  # are in the boot commands below; AAVMF (qemu-efi-aarch64) is the
   # UEFI firmware: the non-secboot build, since the gadget's shim/grub
   # EFI chain does not need secure boot and the amd64 flow likewise
   # boots plain OVMF. The package ships full 64 MiB flash images, so
   # they can be used directly as pflash (a writable copy of the VARS
-  # image is required).
-  #
-  # -cpu cortex-a76, NOT -cpu max: under TCG, -cpu max hangs AAVMF
-  # 2025.11 before BDS (serial shows only the SEC banner, then silence
-  # forever; reproduced locally with a blank disk — cortex-a76 reaches
-  # BDS and prints to serial, with or without the virtio-gpu GOP
-  # present, so the whole boot stays visible on ttyAMA0). The virtio NIC
-  # carries romfile= (empty): the runner has no PXE option-ROM package,
-  # and the firmware boots from the virtio-blk disk with its built-in
-  # driver, so the NIC option ROM is unnecessary — without it qemu
-  # aborts at startup ("failed to find romfile efi-virtio.rom").
+  # image is required). The virtio NIC carries romfile= (empty): the
+  # runner has no PXE option-ROM package, and the firmware boots from
+  # the virtio-blk disk with its built-in driver, so the NIC option ROM
+  # is unnecessary — without it qemu aborts at startup ("failed to find
+  # romfile efi-virtio.rom").
   #
   # Guest RAM is 8G (raised from 4G): the seeded desktop set includes
   # multi-GB snap unpacks (gnome-desktop-runtime), and a 4G guest under
   # TCG thrashed swap in the first gate legs (serial stall + SSH death
-  # ~22 min in). The runner has 16G, so 8G is safe and cheap.
-  QEMU_ARGS: >-
+  # ~22 min in). The standard runner has 16G, so 8G is safe and cheap.
+  #
+  # The accelerator, -cpu and -smp flags are selected per run by
+  # ci/arm64-qemu-accel.sh; the boot steps prepend its GATE_* values to
+  # QEMU_BASE_ARGS. The TCG boot budget is 240 min (seeding has been
+  # observed still running at the 60- and 180-min marks, and TCG legs
+  # see SSH stalls/deaths mid-boot); KVM uses 60 min.
+  QEMU_BASE_ARGS: >-
     -M virt,gic-version=3
-    -cpu cortex-a76
-    -accel tcg,thread=multi
-    -smp 4
     -m 8192
-  # Boot budget: 240 min (BOOT_BUDGET in seconds). Realistic for the
-  # 4-vCPU TCG runner: earlier gate legs measured seeding still running
-  # at the 60-min and 180-min marks (and TCG legs see SSH stalls/deaths
-  # mid-boot), so 240 min covers the single-boot path (initramfs
-  # install-and-run-at-once, snapd seed change, GDM wizard start) with
-  # margin. A boot that is not up within this budget is a finding, not
-  # something more budget fixes.
-  BOOT_BUDGET: 14400
+  # Guest vCPU cap for larger runners. The standard 4-vCPU hosted
+  # runner keeps -smp 4; snapd sizes apparmor_parser as ncpu-2, so a
+  # larger guest shortens seeding.
+  GATE_MAX_SMP: 16
 
 jobs:
+  probe:
+    name: Tier P - runner probe (/dev/kvm, vCPUs)
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 15
+    if: inputs.tier == 'P'
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install qemu
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-arm
+          qemu-system-aarch64 --version
+
+      - name: Probe the runner
+        # Always auto-probe: the point is to learn whether KVM works on
+        # this host, not to honor the gate's qemu_accel override.
+        env:
+          QEMU_ACCEL_MODE: auto
+        run: |
+          set -euo pipefail
+          echo "==> uname: $(uname -a)"
+          echo "==> nproc: $(nproc)"
+          free -h || true
+          df -h / /mnt 2>/dev/null || true
+          echo "==> /dev/kvm before the udev rule:"
+          ls -l /dev/kvm 2>&1 || true
+          sudo modprobe kvm || true
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm || true
+          echo "==> /dev/kvm after the udev rule:"
+          ls -l /dev/kvm 2>&1 || true
+          lscpu || true
+          sudo dmesg | grep -iE 'kvm|virtual' | tail -20 || true
+          # Select (and report) the accelerator this host would use. The
+          # helper appends its table to $GITHUB_STEP_SUMMARY and prints
+          # the GATE_* values to stdout.
+          ci/arm64-qemu-accel.sh
+
   tier-a:
     name: Tier A - published image smoke gate (serial milestones)
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 330
     if: inputs.tier == 'A' || inputs.tier == 'both'
     steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
       - name: Install qemu + AAVMF firmware
         run: |
           sudo apt-get update
@@ -202,6 +275,21 @@ jobs:
           }
           echo "AAVMF_CODE=$code" >> "$GITHUB_ENV"
           echo "AAVMF_VARS=$vars" >> "$GITHUB_ENV"
+
+      - name: Select QEMU accelerator
+        env:
+          QEMU_ACCEL_MODE: ${{ inputs.qemu_accel }}
+        run: |
+          set -euo pipefail
+          # Make an exposed /dev/kvm usable by the runner user; the same
+          # rule the amd64 gate uses. Harmless when the device is absent.
+          sudo modprobe kvm || true
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm || true
+          ci/arm64-qemu-accel.sh | tee /tmp/qemu-accel.env
+          cat /tmp/qemu-accel.env >> "$GITHUB_ENV"
 
       - name: Download the published arm64 image release
         env:
@@ -258,6 +346,10 @@ jobs:
         run: |
           set -u
           cd /mnt/bootgate
+          # The accelerator step selected these; the defaults preserve the
+          # old TCG shape if it ever did not run.
+          BOOT_BUDGET="${GATE_BOOT_BUDGET:-14400}"
+          QEMU_ARGS="$QEMU_BASE_ARGS ${GATE_QEMU_ACCEL_ARGS:--accel tcg,thread=multi -cpu cortex-a76} ${GATE_QEMU_SMP:--smp 4}"
           cp "$AAVMF_VARS" VARS.fd
           rm -f serial.log qemu.log milestones.txt
           qemu-system-aarch64 $QEMU_ARGS \
@@ -291,6 +383,7 @@ jobs:
 
           deadline=$((SECONDS + BOOT_BUDGET))
           ok=0
+          milestone_seconds=""
           while [ "$SECONDS" -lt "$deadline" ]; do
             if ! kill -0 "$qpid" 2>/dev/null; then
               echo "FINDING: qemu exited early at t=${SECONDS}s"
@@ -311,7 +404,11 @@ jobs:
               fi
             done
             echo "t=${SECONDS}s:$line (serial bytes: $(stat -c%s serial.log 2>/dev/null || echo 0))"
-            if [ -z "$miss" ]; then ok=1; break; fi
+            if [ -z "$miss" ]; then
+              ok=1
+              milestone_seconds=$SECONDS
+              break
+            fi
             sleep 30
           done
 
@@ -369,6 +466,19 @@ jobs:
             echo "FAIL: bootcount=$bootcount (want exactly 1) -- unexpected second kernel boot"
             ok=0
           fi
+
+          {
+            echo "### arm64 boot gate (tier A)"
+            echo
+            echo "| item | value |"
+            echo "|---|---|"
+            echo "| accelerator | ${GATE_ACCEL:-unknown} |"
+            echo "| host vCPUs | ${GATE_HOST_CPUS:-unknown} |"
+            echo "| guest vCPUs | ${GATE_SMP:-unknown} |"
+            echo "| time to required milestones | ${milestone_seconds:-n/a}s |"
+            echo "| boot count | $bootcount |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
           [ "$ok" = 1 ] || exit 1
 
       - name: Upload tier A artifacts
@@ -416,6 +526,21 @@ jobs:
           }
           echo "AAVMF_CODE=$code" >> "$GITHUB_ENV"
           echo "AAVMF_VARS=$vars" >> "$GITHUB_ENV"
+
+      - name: Select QEMU accelerator
+        env:
+          QEMU_ACCEL_MODE: ${{ inputs.qemu_accel }}
+        run: |
+          set -euo pipefail
+          # Make an exposed /dev/kvm usable by the runner user; the same
+          # rule the amd64 gate uses. Harmless when the device is absent.
+          sudo modprobe kvm || true
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm || true
+          ci/arm64-qemu-accel.sh | tee /tmp/qemu-accel.env
+          cat /tmp/qemu-accel.env >> "$GITHUB_ENV"
 
       - name: Prepare the /mnt build workspace
         # Same reason as the image job: the ~14G root disk cannot hold
@@ -768,6 +893,10 @@ jobs:
         run: |
           set -u
           cd /mnt/bootgate
+          # The accelerator step selected these; the defaults preserve the
+          # old TCG shape if it ever did not run.
+          BOOT_BUDGET="${GATE_BOOT_BUDGET:-14400}"
+          QEMU_ARGS="$QEMU_BASE_ARGS ${GATE_QEMU_ACCEL_ARGS:--accel tcg,thread=multi -cpu cortex-a76} ${GATE_QEMU_SMP:--smp 4}"
           cp "$AAVMF_VARS" VARS.fd
           rm -f serial.log serial.sock serial-diag.txt \
             serial-diag-early.txt serial-diag-fail.txt qemu.log \
@@ -831,10 +960,13 @@ jobs:
           }
 
           deadline=$((SECONDS + BOOT_BUDGET))
+          ssh_seconds=""
+          seeded_seconds=""
+          wizard_seconds=""
           # Early checkpoint: DHCP and sshd are up within seconds of the
           # interface appearing, so an hour without SSH means the guest
           # has no usable network. Collect the evidence then and stop,
-          # instead of burning the whole 4-hour budget on a state that
+          # instead of burning the whole boot budget on a state that
           # cannot change (the 2026-12-10 runs did exactly that).
           early_check=0
           up=0
@@ -847,6 +979,7 @@ jobs:
             fi
             if "${SSH[@]}" true 2>/dev/null; then
               up=1
+              ssh_seconds=$SECONDS
               echo "SSH reachable at t=${SECONDS}s"
               break
             fi
@@ -890,6 +1023,7 @@ jobs:
             nall="$(rsh 'snap list 2>/dev/null | grep -c "" || true' | tail -1 || true)"
             if [ "$modeenv" = "mode=run" ] && [ "$seedstate" = "Done" ] && [ "$nkernel" -ge 1 ] 2>/dev/null; then
               seeded=1
+              seeded_seconds=$SECONDS
               echo "seeded run-mode system reached at t=${SECONDS}s (modeenv=run, seed Done, snap list: $nall snaps)"
               break
             fi
@@ -943,6 +1077,7 @@ jobs:
                 uinit="$(rsh 'pgrep -xc ubuntu_init' | head -1 || true)"
                 if [ "${uinit:-0}" -ge 1 ] 2>/dev/null; then
                   wizard=1; sessid="$sid"
+                  wizard_seconds=$SECONDS
                   break
                 fi
               fi
@@ -1107,6 +1242,20 @@ jobs:
             echo
             echo "Initialize device changes: $initdev_total (errors: $initdev_err) -- expected CI retry noise, not gated on"
           } > assertions.txt
+
+          {
+            echo "### arm64 boot gate (tier B)"
+            echo
+            echo "| item | value |"
+            echo "|---|---|"
+            echo "| accelerator | ${GATE_ACCEL:-unknown} |"
+            echo "| host vCPUs | ${GATE_HOST_CPUS:-unknown} |"
+            echo "| guest vCPUs | ${GATE_SMP:-unknown} |"
+            echo "| time to SSH | ${ssh_seconds:-n/a}s |"
+            echo "| time to seeded run mode | ${seeded_seconds:-n/a}s |"
+            echo "| time to wizard | ${wizard_seconds:-n/a}s |"
+            echo "| time to verdict | ${SECONDS}s |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
           if [ "$failed" != 0 ]; then
             serial_diag /mnt/bootgate/serial-diag-fail.txt

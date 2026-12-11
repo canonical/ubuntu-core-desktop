@@ -511,6 +511,17 @@ base instance in that state — snapcraft reuses it.
 - New/renamed workflow files only get `workflow_dispatch`
   registered from the default branch — debugging a workflow on a
   side branch needs an `on: push: branches:` trigger instead.
+- The arm64 boot gate (`boot-gate-arm64.yml`) is KVM-opportunistic:
+  `ci/arm64-qemu-accel.sh` probes `/dev/kvm` and runs a short KVM
+  preflight. It uses `-accel kvm -cpu host` and a 60-minute boot
+  budget when KVM initializes, otherwise the TCG path (`-accel
+  tcg,thread=multi -cpu cortex-a76`, 240 minutes). The guest gets
+  `min(nproc,16)` vCPUs. `tier=P` is a cheap runner-only probe (no
+  image build); `qemu_accel=auto|kvm|tcg` forces the choice. The gate
+  stays `workflow_dispatch`-only. GitHub's hosted arm64 fleet does not
+  expose KVM yet (Cobalt 200 is expected to); when a larger or
+  self-hosted runner is wired in, pick one with at least 16 GiB RAM
+  (the guest is 8 GiB) and run tier P first.
 
 ## Canonical Workshop (.workshop/ definition)
 
