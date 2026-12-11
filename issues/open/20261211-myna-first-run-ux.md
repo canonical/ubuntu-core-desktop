@@ -152,3 +152,24 @@ the GPU stack is a later opt-in.
   `build-snaps.sh sync --desktop gnome` rebuilds it with the
   explicit slots.
 - Image PR #105 squashed to `f4172e0`; checks pending.
+
+### Myna PR #122
+
+Rebased onto current `canonical/myna` main (`70ace78`), head
+`0d68bad`, mergeable; CI pending. Three commits: HUD
+`snap/gui/myna.desktop` + icon, `myna.status` session bus
+(`desktop-legacy`), and the parakeet hook fix. The packed snap
+(9.9 MB) contains `meta/gui/myna.desktop` and `myna.svg`; the
+desktop file has `Exec=myna.hud` and a `Toggle` action. The hook
+fix writes `snapctl set cache.active-engine=cpu` (the exact key
+modelctl reads) instead of `use-engine`, and the
+hardware-observe connect hook is a no-op; no parakeet hook runs
+`use-engine`/`use-model`. 278 packaging tests pass; shellcheck
+and expand-extensions pass.
+
+**Seed blocker:** the image model currently seeds the edge
+`myna-parakeet` revision with the old hook, which would install
+the 812 MB int8 model during seeding. The image PR must not merge
+until the parakeet snap with the hook fix is released to edge (or
+the model pins the fixed revision). The image CI is in its boot
+gate; the image build step is pending.
