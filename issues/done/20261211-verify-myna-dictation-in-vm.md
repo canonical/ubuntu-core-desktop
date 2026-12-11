@@ -1388,3 +1388,14 @@ The IBus/Myna integration is fixed and verified end to end.
   20261211-myna-session-integration-anomalies.md; the pre-existing
   XDG environment leak is tracked in
   20261211-xdg-dirs-leak-to-external-snaps.md.
+
+## Follow-up: snap run from the confined session (2026-12-11)
+
+A later attempt to run `snap run myna.install-shortcut` in the
+GNOME Terminal failed with a snapd system-key error. This was not
+the IBus/Myna integration and not a gdev.38 regression: the
+`desktop-launch` profile allowed executing `snap-seccomp` but not
+mapping the snapd snap's non-multiarch `libseccomp`, so `snap run`
+could not compute the system key and timed out. Fixed in
+`ubuntu-core-desktop-snapd` commit `17900649ab`; see
+`20261211-snap-run-confined-session-seccomp.md`.

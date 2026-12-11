@@ -45,3 +45,6 @@ The end-to-end verification in
 
 - `20261211-verify-myna-dictation-in-vm.md`
 - `20261211-xdg-dirs-leak-to-external-snaps.md`
+- `20261211-snap-run-confined-session-seccomp.md` (fixed in the
+  snapd fork: `desktop-launch` now allows `snap-seccomp` to map the
+  snapd snap's libseccomp)
