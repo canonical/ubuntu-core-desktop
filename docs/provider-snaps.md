@@ -227,6 +227,21 @@ conflicts). Two snapcraft gotchas hit along the way:
 stage-package previously installed in a part's install dir
 (`snapcraft clean <part>` needed after removing one).
 
+The same self-contained libseccomp also matters for AppArmor: the
+snapd snap's `snap-seccomp` resolves `libseccomp.so.2` from
+`/snap/snapd/<rev>/usr/lib/` (not the multiarch directory). Any
+confined caller that runs `snap run` must be allowed to map it. The
+`desktop-launch` interface allowed executing `snap-seccomp` but not
+mapping that library, so `snap run` inside the GNOME Terminal failed
+with `libseccomp.so.2: failed to map segment from shared object`,
+reported `cannot determine seccomp compiler version in
+generateSystemKey`, and then timed out waiting for the profiles. The
+fix is `/snap/snapd/*{,/usr}/lib/lib*.so* mr,` in
+`desktopLaunchConnectedPlugAppArmor` (plus the cgroup controllers and
+AppArmor features reads the system key needs). Reproduce with
+`aa-exec -p <caller-profile> -- snap run <app>`; see
+`issues/open/20261211-snap-run-confined-session-seccomp.md`.
+
 Testing audio end-to-end on a sound-card-less VM: a QEMU launch
 without `-audiodev` has no ALSA devices — wireplumber creates no sink,
 and pipewire-pulse does NOT auto-create one. Recipe:
