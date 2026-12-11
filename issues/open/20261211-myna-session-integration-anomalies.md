@@ -29,6 +29,15 @@ The end-to-end verification in
   confined session keeps dconf in its private
   `$SNAP_USER_COMMON/.config`. It prints "not touching keybindings"
   and suggests binding the shortcut by hand.
+- When it does create the shortcut (as it did in the test VM), it
+  writes `/snap/bin/myna.toggle` as the command. That invokes
+  `snap run` from the confined session and fails with
+  "cannot join mount namespace of pid 1: Operation not permitted"
+  because the session's seccomp filter is inherited by
+  `snap-confine`. The shortcut must use the privileged desktop
+  launcher instead:
+  `/usr/bin/snap routine desktop-launch --desktop
+  /var/lib/snapd/desktop/applications/myna_toggle.desktop`.
 - Synthetic-voice ASR variance (`flite`) is not a delivery bug.
 
 ## Recommended fixes
