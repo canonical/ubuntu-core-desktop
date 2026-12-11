@@ -91,3 +91,21 @@ not need any of that.
 - `20261211-verify-myna-dictation-in-vm.md`
 - `20261211-xdg-dirs-leak-to-external-snaps.md`
 - Myna source: `canonical/myna` at `53809a1`
+
+## Progress (2026-12-11)
+
+- **Image PR #105** (`80da948`): adds `myna`
+  (`4AW3BXBJoMUBcVNAD8IDv1GqY0dfkGsr`) and `myna-parakeet`
+  (`KAhS3MFXHSvvp5xo7jeU6ctvweA0Xq79`) to both GNOME dangerous
+  models on `latest/edge`, with gadget connections for backend,
+  pipewire, desktop, wayland and parakeet observe. No model
+  component. The `myna:wayland` edge is inert until the session
+  snap ships the slot; `myna:x11` is deferred until then. The
+  committed CI models were re-signed with the test key, which also
+  refreshed the stale `upower` channel from 24/stable to 26/stable
+  to match the JSON source. Checks pending.
+- **snapd**: `snaps/snapd.snap` is `2.76.3+gdev.40`, including
+  the Myna user-daemons override and the desktop-launch libseccomp
+  fix.
+- The test VM `10.77.0.88` is no longer reachable; the fresh-image
+  verification will build and boot a new VM.
