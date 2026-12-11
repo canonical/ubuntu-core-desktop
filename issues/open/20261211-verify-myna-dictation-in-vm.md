@@ -69,6 +69,43 @@ their review, merge and end-to-end verification.
 5. Record findings, anomalies and evidence here; move the issue
    to done with a resolution note.
 
+## Myna test recipe
+
+Myna is a store snap (`latest/edge`, strict, core24), not in the
+image model. It captures native PipeWire and injects text through
+an IBus engine (`org.freedesktop.IBus.Myna`). Its `desktop-legacy`
+plug grants it the IBus address and socket paths.
+
+Install in the VM (store reachable):
+
+    snap set system experimental.user-daemons=true
+    snap install --edge myna
+    snap install --edge myna-parakeet+model-parakeet-int8
+    snap connect myna:backend myna-parakeet:provider
+    snap connect myna:pipewire pipewire:pipewire
+
+Connect the `myna-parakeet` observe plugs if they are not
+auto-connected, select the engine and model, restart the server,
+then reboot or re-login so the user-scope daemon starts.
+
+Virtual microphone (the VM has no physical microphone):
+
+    snap run pipewire.pw-loopback \
+      --capture-props='media.class=Audio/Sink node.name=myna-e2e-speaker audio.position=[FL FR] node.pause-on-idle=false' \
+      --playback-props='media.class=Audio/Source node.name=myna-e2e-mic audio.position=[FL FR] node.pause-on-idle=false' &
+    snap run pipewire.wpctl set-default myna-e2e-mic
+    snap run pipewire.pw-play --target myna-e2e-speaker phrase.wav
+
+Target window: Myna's end-to-end GTK4 field app, or a
+`gnome-terminal-server` running `cat > out.txt` as the fallback.
+Toggle dictation through the `com.canonical.Myna.Dictation.Toggle`
+D-Bus call, check `State` and `AudioPeak`, then assert the
+transcript in the field or terminal. Repeat after a reboot.
+
+Synthetic speech is generated with the `ffmpeg` `flite` filter;
+`whisper-cli` with `ggml-base.en` provides the reference
+transcript.
+
 ## Progress log
 
 - 2026-12-11: Reconnaissance. Prior art has no executable ASR
@@ -106,13 +143,17 @@ their review, merge and end-to-end verification.
     Shell spawns its own `ibus-daemon`; the greeter runs the
     real daemon with the default address under the gdm home.
     Add a greeter smoke test if practical.
-  - Open risk: only `gnome-shell` has the `ibus-address` and
-    `ibus-cache` personal-files plugs. Other session apps and
-    external snaps get `IBUS_ADDRESS_FILE` in their environment
-    but cannot read `~/.config/ibus/bus` or connect to the
-    socket under `~/.cache/ibus` (the `home` interface denies
-    hidden directories). Whether this breaks the end-to-end
-    Myna flow is the key question for the VM test.
+  - Client access: `desktop-legacy` already grants
+    `~/.config/ibus/bus/*` read access and
+    `~/.cache/ibus/dbus-*` read/write access. Myna declares
+    `desktop-legacy`, as do the session's GTK text-input apps
+    (`gnome-shell`, `gnome-terminal-server`,
+    `gnome-control-center`, `nautilus-service`), so the bus is
+    reachable without the session snap's personal-files plugs.
+    The personal-files plugs are only needed by the
+    `gnome-shell` app that runs the daemon and writes the
+    address/socket. Apps without `desktop-legacy` are not IBus
+    clients; no extra plug is needed for them.
   - CI does not run the new tests, and the arm64 job is skipped
     on pull requests. Add a host-test step and fix the
     non-executable `tests/snapcraft-ibus-wiring.sh` mode.
