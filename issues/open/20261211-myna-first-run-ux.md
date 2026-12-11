@@ -173,3 +173,21 @@ the 812 MB int8 model during seeding. The image PR must not merge
 until the parakeet snap with the hook fix is released to edge (or
 the model pins the fixed revision). The image CI is in its boot
 gate; the image build step is pending.
+
+### GlobalShortcuts portal (PR #123)
+
+`62f5320`, rebased onto `70ace78`, mergeable; CI pending. The
+portal interface is available in the session; `myna:desktop` must
+be connected (image PR #105 does). The daemon creates a portal
+session at login, binds `dictate` (preferred `<Super>t`), and
+pokes the existing ControlTrigger on `Activated`; retries with
+backoff and leaves the control socket as fallback. A fake-portal
+test covers CreateSession/BindShortcuts/Activated/Deactivated and
+repeat suppression; cargo tests/clippy/fmt pass. First bind shows
+the desktop confirmation dialog; real `Activated` delivery after
+confirmation is not yet verified (the test VM shut down). The
+`--install-shortcut` dconf fallback is unchanged.
+
+PRs #122 and #123 both touch `myna-snap/snap/snapcraft.yaml` in
+different sections; after one merges, the other may need a
+rebase. The Myna CI checks are still running.
