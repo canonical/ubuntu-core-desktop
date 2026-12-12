@@ -703,6 +703,54 @@ fix) after the integration merge; it does not affect the snaps, but
 the `diagnostics-drift` suite needs it. T7b is building the local
 image and running the VM acceptance test.
 
+## Final acceptance (T7d, 2026-12-12)
+
+Fresh image + VM, **no workarounds**. Integration branch
+`local/first-run` at `3ef8441b` (merges the fixed #124, the HUD PR
+#126, the portal #123, the Settings PR #125, and session PR #46's
+pinned extension).
+
+- Seeding clean: myna/parakeet/session x1, no model component,
+  `pkaction` shows `com.canonical.myna.install-model` (`auth_admin`),
+  and all eight gadget edges are connected (including
+  `myna-parakeet:polkit` and
+  `ubuntu-desktop-session:dbus-myna-dictation-client` ->
+  `myna:dictation`).
+- The parakeet server starts with **no model** (the fixed
+  `server.sh` reads the engine from the cache and execs the engine
+  server directly; the RPC is served).
+- App grid has one entry (Settings) plus the hidden `hud.desktop`;
+  Settings opens with the model card first, "Speech model not
+  installed".
+- Download -> real **in-session GUI polkit dialog** -> authenticate
+  `chrb`/`x` -> real `snapctl install` -> `unasserted_snap` + Retry
+  (expected for a sideload) -> local `.comp` (simulated store) ->
+  card flips to "812 MB on disk".
+- Super+T -> the extension launches the HUD through the privileged
+  desktop launcher and adopts it; the "Listening" pill renders
+  **without stealing focus** (typing while the pill is up lands in
+  App Center's field) and the transcript commits.
+- Reboot: component, shortcut binding and extension survive;
+  dictation works with no prompts. Backend stop -> "speech model is
+  not running"/Retry -> restore -> ready.
+- Only the store component transport is simulated; the RPC, polkit,
+  UI, HUD, dictation and connection paths are real.
+
+Bugs found and fixed during the run:
+- `server.sh` required an active model before starting (fixed in
+  #124 `58e2770e`; regression test runs the real startup path).
+- `polkit.py` unpacked jeepney's reply without the one-tuple wrapper
+  (fixed in #124; real-shape tests).
+- The extension's `snap run` HUD spawn failed with the confined
+  shell's inherited seccomp filter (`cannot join mount namespace of
+  pid 1`); it now uses the privileged desktop launcher (myna PR
+  #126, `9fb19d6`, hidden `hud.desktop`).
+- The session shell was not registered as the polkit agent (the
+  `polkit-agent` plug was only on gnome-control-center); PR #46
+  `685d9b2` adds the app-level reference and pins the HUD PR.
+- Notifications from `snap.myna.*` remain AppArmor-denied; the fix
+  is in snapd's `desktop` interface (desktop.go peers), a follow-up.
+
 ## Status snapshot (2026-12-12)
 
 | Task | State | Notes |
@@ -713,7 +761,7 @@ image and running the VM acceptance test.
 | T4 #123 CI | fixed `5640edb` | CI pending, 0 failures |
 | T5 Settings design | done | see the design section |
 | T6 Settings impl | done `3477d8a`, PR #125 | confined app, model card, snap packaging, RPC contract test; `snapcraft pack` deferred to T7a |
-| T7 verification | running | T7a integration branch + channel; image/VM next |
+| T7 verification | done | fresh image + VM, no workarounds; all acceptance steps pass; only the store component transport is simulated |
 | T7a integration | done `1ab70edf` | merges #122+#123+#124+#125 (Settings); one desktop entry (Settings); local artifacts built; store channel still blocked |
 | T8 image #105 | blocked | parakeet edge release |
 | T9 image/VM feasibility | done | local image is viable |
