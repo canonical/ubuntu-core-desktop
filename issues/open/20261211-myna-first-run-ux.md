@@ -259,3 +259,148 @@ it does not run the amd64 boot gate).
   the server install. The `myna` edge release with #122's
   `snap/gui`/status and #123's portal is also needed for the HUD
   and shortcut. After both releases, re-run #105's checks.
+
+## Local HUD/portal test (2026-12-12)
+
+A local Myna snap combining #122 + #123 (head `007f733`, 10.7 MB)
+was installed over the edge snap in a booted overlay of the user's
+image (which already had parakeet + the int8 model). Results:
+
+- The app-grid entry was generated; the HUD launched via the
+  privileged desktop launcher; the GlobalShortcuts dialog/binding
+  worked; Super+T activated dictation; the transcript landed in the
+  App Center search field; the daemon reported `Activation=Portal`,
+  backend `myna-parakeet`, model `model-parakeet-int8`.
+- Bugs found: (1) `myna:wayland` was unconnected in that image and
+  the HUD SIGSEGV'd until connected (image PR #105's gadget
+  connects it); (2) without the `myna-shell` extension the HUD is
+  an ordinary window, takes focus and the daemon suppresses
+  commits; (3) a pre-existing `custom0` Super+T entry shadowed the
+  portal (no users/upgrades, so ignore); (4) the daemon's
+  notification fallback is AppArmor-denied (`snap.myna.myna` ->
+  shell notifications).
+- The local test VM is at 10.77.0.88, VNC 127.0.0.1:5920, SSH root
+  key, desktop `chrb`/`x`; base image untouched (overlay). The HUD
+  is stopped; the transcript is in the App Center field.
+
+## Revised plan (2026-12-12, reviewer verdict: revise)
+
+An independent opus-5.5 maintainer review rejected the broker idea
+and the no-backend seed. The broker would fork the base image
+(thin/stock Core direction), need new D-Bus/snapd policy for a
+confined Settings snap to reach it, duplicate snapd's polkit, and
+its API is both too big (`InstallClient` is pointless if Myna is
+seeded) and incomplete (a post-boot Myna lacks gadget
+connections). `ConnectBackend` is mostly unnecessary: the content
+plug/slot pair auto-connects for the same publisher; the only real
+issue is multiple backends (Myna T48 + a `slots-per-plug` store
+declaration). Dropping the backend from the seed saves ~30 MB but
+needs network and a privileged install before first dictation; the
+seed-hook coupling is fixed by #122.
+
+### Revised architecture (no broker)
+
+1. **Image:** seed `myna` + `myna-parakeet` on edge, no model;
+   keep the six gadget connections from PR #105 (backend,
+   pipewire, desktop, wayland, parakeet observe). Do not seed the
+   model component.
+2. **Parakeet hook:** #122's fix (write `cache.active-engine=cpu`;
+   no `use-engine`/`use-model`/install in hooks). Release to edge.
+3. **Model install owned by the backend server:** keep #124's
+   own-component `snapctl install`, but change it from automatic
+   at first start to on request:
+   - RPC on the provider socket already shared through the
+     `inference-provider` content: `ListModels`, `InstallModel(id)`,
+     `RemoveModel(id)`, `Status` (downloading/ready/error + message).
+   - Accept only allowlisted component names of the server's own
+     snap.
+   - Authorise with snapd's existing `polkit` interface
+     (`com.canonical.myna.install-model`; the Myna daemon passes the
+     caller credentials); no broker, no new snapd policy.
+   - Progress is indeterminate for now (`snapctl` exposes none);
+     file an upstream snapd request for `snapctl` change progress.
+4. **Settings UI in the Myna snap:** a `myna.settings` app (gnome
+   extension, like the HUD/captions); `myna-config` gets a confined
+   adapter for its configurator trait that never runs `pkexec` or
+   `snap`. It shows backend/model state, offers "Download speech
+   model (~700 MB)", and opens `snap://<backend>` in App Center for
+   other backends. The classic `myna-config` deb stays as-is.
+5. **HUD:** the session snap builds `myna-shell@canonical.com`
+   from a pinned canonical/myna tag and enables it by default. The
+   HUD must fall back to not showing a focus-taking window when the
+   extension is missing. Do not let arbitrary snaps
+   content-connect shell extensions (an extension runs unconfined
+   inside gnome-shell).
+6. **Notifications:** fix the desktop-interface policy when the
+   slot is snap-provided (snapd or session snap); tracked in
+   `20261211-myna-session-integration-anomalies.md`.
+7. **Shortcut:** GlobalShortcuts portal (#123) only. The image must
+   not carry a `custom0`/`install-shortcut` binding.
+8. **Multi-backend later:** Myna T48 gives each backend a distinct
+   content source path; a snap-declaration `slots-per-plug: *` for
+   `myna:backend` lets same-publisher backends auto-connect (store
+   request). If refused, a `snapd-control` Settings snap under a
+   Canonical publisher is the escalation, not a base broker.
+
+### Phasing
+
+1. **First dictation from the GUI:** release #122; change #124 to
+   on-request with polkit/RPC; add the model-missing view/download
+   button; re-run PR #105.
+2. **HUD and shortcut polish:** merge #123; session snap's
+   `myna-shell` extension; notification policy fix.
+3. **Full Settings:** `myna-config` confined adapter, `snap://`
+   backend handoff, T48 + auto-connect declaration.
+4. **Optional first-boot wizard page** in `ubuntu-desktop-init`
+   that only links to Myna Settings; do not download 700 MB before
+   login.
+
+### Acceptance test (fresh image, amd64/arm64, no terminal)
+
+1. Boot gate: seeding finishes in about the KDE gate time; no
+   component install in `snap changes` during seed;
+   `snap components myna-parakeet` shows no model; repeat with the
+   network blocked during seeding (must still complete).
+2. After login: Myna in the app grid; opening it shows "model not
+   installed"; download gives a polkit prompt (if chosen), then
+   progress, then ready.
+3. Shortcut: portal dialog appears; Super+T bound with no
+   `custom0`; dictation lands in a GTK field and App Center search.
+4. Feedback: notification or HUD pill shows recording state; no
+   AppArmor DENIED for `snap.myna.*`.
+5. Persistence: reboot, dictate again with no prompts.
+6. Failure paths: pull the network mid-download; UI shows error and
+   Retry works.
+
+### Open questions / risks
+
+- Settings storage: the deb writes host dconf; the confined
+  session uses the session snap's private dconf. Decide before the
+  Settings port.
+- App-grid entry should open status/Settings; the shortcut does
+  the dictation. Confirm the UX.
+- Store grants: `slots-per-plug`, the `polkit` interface on
+  `myna-parakeet`, charles05's publisher, validation sets for a
+  signed model.
+- `snapctl install` outside hooks on 2.76 needs testing.
+- Release lag on charles05's snaps.
+
+### Current PRs / state
+
+- Image PR #105: draft, six gadget connections, no model; blocked
+  on the parakeet edge release (boot gate seed timeout). Re-run
+  after the release; no content change expected.
+- Session PR #45 merged (`42c898f`); local source at `42c898f`; the
+  session snap cache still needs a rebuild
+  (`build-snaps.sh sync --desktop gnome`) before the verification
+  image.
+- Myna #122/#124: mergeable, 0 failed, checks pending. #123:
+  portal, CI fixes pushed (`663dfba`), new runs pending.
+- inference #485: `--no-install-components`, mergeable/green; not
+  blocking the first-run path because #122's hook writes the cache
+  key directly.
+- snapd: `gdev.40` (Myna user-daemons override + desktop-launch
+  libseccomp fix) in `snaps/snapd.snap`.
+- Local test VM: 10.77.0.88, VNC 5920, overlay
+  `$SCRATCH/myna-local/vm.qcow2`; base image untouched; HUD
+  stopped.
