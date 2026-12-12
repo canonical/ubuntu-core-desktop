@@ -551,9 +551,9 @@ in the VM), so no gadget entry is needed for it.
   `ubuntu-image`; `--snap <file>` replaces a model snap by name and
   seeds it as an unasserted `x1` revision. Use the PR #105 worktree
   model (it already has myna/parakeet and the six connections).
-  With the warm snap cache the build is ~5-10 min; build under
-  `/var/tmp/opencode/myna-image-build`, VM overlay in RAM (needs a
-  larger lease than the current 10 GB).
+  With the warm snap cache the build is ~5-10 min; build in a disk
+  scratch directory, VM overlay in RAM (needs a larger scratch
+  lease than the current one).
 - The session snap is downloaded prebuilt by the image CI. A PR
   artifact with the wayland/x11 slots already exists
   (`ubuntu-desktop-session_20261211+git23c4c3e_amd64.snap`); use it
@@ -664,6 +664,12 @@ locally built integration parakeet (with the polkit plug), connect
 an unasserted snap), and install the local `.comp` as the simulated
 store step. The RPC, polkit prompt and UI state machine are real;
 only the download transport is simulated.
+
+Verification readiness: the session PR #46 CI run is
+`48921831735` (success); its `snap` artifact is the session snap
+with the extension and the new plug. A 14 GB RAM scratch lease is
+allocated for the VM overlay. The integration branch and local
+snap artifacts are the remaining inputs.
 
 ## Status snapshot (2026-12-12)
 
