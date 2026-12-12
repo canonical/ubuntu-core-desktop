@@ -591,7 +591,7 @@ Consequences:
 |---|---|---|
 | T1 #122 e2e | harness fix `4670515` | branch contains current main; the 13 e2e failures reproduce without #122's hook change and appear main-wide; GitHub API is hanging on this host so the final run is unconfirmed |
 | T2 #124 rework | running | RPC + polkit + contract doc |
-| T3 session snap | running | myna-shell + notification policy |
+| T3 session snap | PR #46 | myna-shell built/enabled; live VM verified; new `dbus-myna-dictation-client` plug; notification fix is in snapd |
 | T4 #123 CI | fixed `5640edb` | CI pending, 0 failures |
 | T5 Settings design | done | see the design section |
 | T6 Settings impl | running | branch `settings-confined` |
@@ -604,3 +604,35 @@ The demo will use a locally built image (or a provisioned VM) with
 local myna/parakeet/session snaps, a simulated component install
 for the download step, and the real store-snap `snapctl install`
 as separate evidence.
+
+## Session snap result (T3, 2026-12-12)
+
+PR: https://github.com/canonical/ubuntu-desktop-session-snap/pull/46
+(branch `myna-shell-extension`, 3 commits, CI `snap` job green):
+
+- Builds `myna-shell@canonical.com` from the pinned canonical/myna
+  commit `70ace78183fc212f858962e4c4e39d6b125ab4c4` (source, not a
+  blob), installs it on the shell's `XDG_DATA_DIRS`, and fails the
+  build on a uuid mismatch.
+- Enables it by default through a one-shot seeder that merges the
+  uuid into `org.gnome.shell enabled-extensions` in the session's
+  own dconf store (`run-gnome-shell.sh` starts it detached). A
+  gschema override is deliberately not used.
+- Adds the `dbus-myna-dictation-client` plug so the shell extension
+  can call `com.canonical.Myna.Dictation`; the **image gadget must
+  add a seventh connection**:
+  `ubuntu-desktop-session:dbus-myna-dictation-client` ->
+  `myna:dictation` (the myna snap already declares the slot).
+- Live VM: the extension loaded, registered with the daemon, and
+  all myna AppArmor denials disappeared; the HUD renderer launched
+  through `snap run myna.hud`.
+- The notification policy gap is in **snapd**, not the session
+  snap: `interfaces/builtin/desktop.go` still hardcodes the
+  notification/Properties peers to `{plasmashell,unconfined}` on
+  the plug side and `unconfined` on the slot side. The exact change
+  is recorded in the PR body. This needs an upstream snapd PR; it
+  is not blocking the demo because the extension registration
+  suppresses the daemon's notification fallback.
+- Risk: the store myna rev 45 HUD exits immediately against the
+  pinned extension; the image must ship a myna snap built from a
+  matching commit (the integration build).
