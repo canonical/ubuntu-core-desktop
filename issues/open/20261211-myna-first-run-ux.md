@@ -585,12 +585,37 @@ Consequences:
 - The test VM was restored to baseline (store rev 30, int8
   installed, server active; `myna:backend` reconnected manually).
 
+## Store branch channels (2026-12-12)
+
+The myna CI publishes every branch build to `latest/edge/<branch>`
+(`.github/workflows/snaps.yml`; the channel is derived from
+`GITHUB_REF_NAME`, and `edge/main` is excluded). The channels exist
+and are **asserted**:
+- `latest/edge/model-first-run` rev 95 (parakeet, T2)
+- `latest/edge/myna-first-run-ux` rev 139 (myna, T1)
+- `latest/edge/global-shortcuts` rev 141 (myna, T4)
+
+The latest parakeet commit's upload is queued behind store review;
+branch uploads are automatic but can lag.
+
+This gives us asserted snaps for the demo, so `snapctl install
++component` works (T10's sideload limit does not apply). The
+parakeet branch still carries the old install hook (it calls
+`modelctl use-engine`), so the *no-auto-install* behaviour needs an
+integration branch that merges #122's hook fix with T2's RPC.
+
+Plan: after T6, push an integration branch (e.g. `local/first-run`),
+let CI publish `latest/edge/local-first-run`, and seed that channel
+in the local image (model `default-channel`), with the session snap
+from PR #46. The model download is then real: asserted parakeet +
+store component + polkit.
+
 ## Status snapshot (2026-12-12)
 
 | Task | State | Notes |
 |---|---|---|
 | T1 #122 e2e | harness fix `4670515` | branch contains current main; the 13 e2e failures reproduce without #122's hook change and appear main-wide; GitHub API is hanging on this host so the final run is unconfirmed |
-| T2 #124 rework | running | RPC + polkit + contract doc |
+| T2 #124 rework | done `9ca4bfa` | `models.list/status/install/remove`, polkit with `SO_PEERCRED`, `unasserted_snap` handling, contract doc; 2 CI failures are store upload queue, not build |
 | T3 session snap | PR #46 | myna-shell built/enabled; live VM verified; new `dbus-myna-dictation-client` plug; notification fix is in snapd |
 | T4 #123 CI | fixed `5640edb` | CI pending, 0 failures |
 | T5 Settings design | done | see the design section |
@@ -598,7 +623,8 @@ Consequences:
 | T7 verification | planned | local image path chosen |
 | T8 image #105 | blocked | parakeet edge release |
 | T9 image/VM feasibility | done | local image is viable |
-| T10 sideload component | done | fails; demo simulates the store |
+| T10 sideload component | done | fails; demo uses asserted branch channels |
+| T11 asserted branch test | running | rev 95 component install + polkit |
 
 The demo will use a locally built image (or a provisioned VM) with
 local myna/parakeet/session snaps, a simulated component install
