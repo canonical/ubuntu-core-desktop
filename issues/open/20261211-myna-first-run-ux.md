@@ -712,7 +712,7 @@ image and running the VM acceptance test.
 | T3 session snap | PR #46 | myna-shell built/enabled; live VM verified; new `dbus-myna-dictation-client` plug; notification fix is in snapd |
 | T4 #123 CI | fixed `5640edb` | CI pending, 0 failures |
 | T5 Settings design | done | see the design section |
-| T6 Settings impl | done `3477d8a` | confined app, model card, snap packaging, RPC contract test; `snapcraft pack` deferred to T7a |
+| T6 Settings impl | done `3477d8a`, PR #125 | confined app, model card, snap packaging, RPC contract test; `snapcraft pack` deferred to T7a |
 | T7 verification | running | T7a integration branch + channel; image/VM next |
 | T7a integration | done `1ab70edf` | merges #122+#123+#124+#125 (Settings); one desktop entry (Settings); local artifacts built; store channel still blocked |
 | T8 image #105 | blocked | parakeet edge release |
