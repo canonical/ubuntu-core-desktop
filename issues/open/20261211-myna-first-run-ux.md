@@ -668,8 +668,40 @@ only the download transport is simulated.
 Verification readiness: the session PR #46 CI run is
 `48921831735` (success); its `snap` artifact is the session snap
 with the extension and the new plug. A 14 GB RAM scratch lease is
-allocated for the VM overlay. The integration branch and local
-snap artifacts are the remaining inputs.
+allocated for the VM overlay.
+
+### Integration result (T7a, 2026-12-12)
+
+Branch `local/first-run` at `1ab70edf`: merges #122, #123, #124
+and the Settings branch (T6) with no textual conflicts; a final
+commit drops `myna.desktop` so there is one app-grid entry
+(Settings). Semantic checks: the parakeet hook only writes
+`cache.active-engine=cpu`; the polkit plug/part/policy are present;
+the server has the `models.*` RPC; the myna snap has `myna.settings`
+and the status/portal changes; the portal is the default shortcut
+path.
+
+Tests: server 2486 passed, ruff/mypy clean; myna-config confined
+tests pass; orchestrator tests pass; shellcheck clean. Local
+artifacts (amd64): myna 12.9 MB, parakeet 46.1 MB, int8 component
+729 MB; the myna snap contains `bin/myna-settings` and
+`settings.desktop`, the parakeet snap contains the clean hook and
+`meta/polkit/polkit.myna.policy`.
+
+Store channel: `latest/edge/local-first-run` does not exist. The
+slash branch `local/first-run` is rejected by the `store-edge`
+environment protection rules; the slash-free alias
+`local-first-run` built and smoke-tested, then failed only at
+"Upload and release" on myna and parakeet with "Waiting for
+previous upload(s) to complete their review process" (store queue).
+The queue must be cleared in the store dashboard before any branch
+can publish. The demo therefore uses the sideloaded local
+artifacts.
+
+`global-shortcuts` moved to `8121126` (a `shot-driver.py`-only e2e
+fix) after the integration merge; it does not affect the snaps, but
+the `diagnostics-drift` suite needs it. T7b is building the local
+image and running the VM acceptance test.
 
 ## Status snapshot (2026-12-12)
 
@@ -682,7 +714,7 @@ snap artifacts are the remaining inputs.
 | T5 Settings design | done | see the design section |
 | T6 Settings impl | done `3477d8a` | confined app, model card, snap packaging, RPC contract test; `snapcraft pack` deferred to T7a |
 | T7 verification | running | T7a integration branch + channel; image/VM next |
-| T7a integration | running | `local/first-run`, merges #122+#123+#124 |
+| T7a integration | done `1ab70edf` | merges #122+#123+#124+#125 (Settings); one desktop entry (Settings); local artifacts built; store channel still blocked |
 | T8 image #105 | blocked | parakeet edge release |
 | T9 image/VM feasibility | done | local image is viable |
 | T10 sideload component | done | fails; demo uses asserted branch channels |
