@@ -555,3 +555,32 @@ T5 design complete; T6 (implementation) waits for T2's contract.
 - Fallback: boot the current image, sideload the session snap
   (install + reboot), then myna/parakeet + connections + component.
 - Do not use `--preseed`; local first boot is ~2-4 min.
+
+## Component install on sideloaded snaps (T10, 2026-12-12)
+
+Decisive: `snapctl install +<component>` fails for an unasserted
+sideloaded snap: `cannot install components for a snap that is
+unknown to the store`. The same call from inside the **store** snap
+(rev 30, non-hook shell) succeeds and really downloads the 729 MB
+component (~15 s), so snapd 2.76.3 allows on-request component
+installs outside hooks; provenance is the only blocker.
+
+Consequences:
+- The real on-request download cannot be verified end-to-end with
+  locally built snaps. The demo simulates the store: the harness
+  installs the local `.comp` with `snap install --dangerous`
+  (allowed on an unasserted snap) when the UI requests it, and the
+  server's status poll flips to ready.
+- `snapctl install` on an already-installed component is idempotent
+  success, so a pre-installed `.comp` exercises the RPC/UI "ready"
+  path.
+- Sideloading a snap drops its components and increments x1->x2;
+  install the `.comp` after the snap and do not re-sideload.
+- T2 must map the "unknown to the store" error to a clear UI error
+  and re-check component state on every Status so an out-of-band
+  install flips to ready without a restart.
+- Evidence for Charles: the store-snap `snapctl install` success
+  outside hooks, plus the UI flow with the simulated component; the
+  only unverified link is the store release itself.
+- The test VM was restored to baseline (store rev 30, int8
+  installed, server active; `myna:backend` reconnected manually).
