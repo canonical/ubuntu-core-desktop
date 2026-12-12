@@ -589,7 +589,7 @@ Consequences:
 
 | Task | State | Notes |
 |---|---|---|
-| T1 #122 e2e | running | 13 e2e failures; harness fix |
+| T1 #122 e2e | harness fix `4670515` | branch contains current main; the 13 e2e failures reproduce without #122's hook change and appear main-wide; GitHub API is hanging on this host so the final run is unconfirmed |
 | T2 #124 rework | running | RPC + polkit + contract doc |
 | T3 session snap | running | myna-shell + notification policy |
 | T4 #123 CI | fixed `5640edb` | CI pending, 0 failures |
