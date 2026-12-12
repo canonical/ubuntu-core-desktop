@@ -162,7 +162,7 @@ verification was not a walkthrough:
   which is why the demo simulates that transport; an asserted install
   outside hooks is proven, leaving only the store release.
 - The e2e matrix fails on main's head too, so those red checks are
-  pre-existing; #125's three non-e2e failures are separate.
+  pre-existing; #125's three non-e2e failures are fixed at `116e55de`.
 - Notifications from `snap.myna.*` remain AppArmor-denied until the
   snapd `desktop.go` fix; the HUD path works without them.
 - The session PR pins a moving project; the image's myna snap must be
