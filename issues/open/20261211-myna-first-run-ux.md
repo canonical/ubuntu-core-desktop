@@ -404,3 +404,71 @@ seed-hook coupling is fixed by #122.
 - Local test VM: 10.77.0.88, VNC 5920, overlay
   `$SCRATCH/myna-local/vm.qcow2`; base image untouched; HUD
   stopped.
+
+## Task board (2026-12-12, manager run)
+
+Store access: this environment has **no snapcraft store credentials**
+(`snapcraft whoami` fails), so edge releases of `myna` and
+`myna-parakeet` are an external dependency (publisher charles05 /
+the user). All code work below is local/PR work; image PR #105 is
+re-run only after the parakeet edge release.
+
+CI note: #122 currently has 13 failing checks, all `e2e`
+(noble/resolute/kde/xubuntu/stonking). This is systemic and most
+likely the e2e setup assuming the install hook still provides the
+model; the fix is to make the e2e setup select/install the model
+explicitly. #123 has one failing e2e job (kde/resolute, likely
+flaky).
+
+### Wave 1 (parallel)
+
+- **T1 — parakeet #122 CI.** Diagnose the 13 e2e failures, fix the
+  e2e setup (explicit engine/model selection instead of relying on
+  the hook), keep the hook fix (`cache.active-engine=cpu`, no
+  `use-engine`/`use-model`/`snapctl install`). Push to
+  `myna-first-run-ux`.
+- **T2 — parakeet #124 rework.** Replace automatic first-start
+  install with on-request install:
+  - provider RPC `ListModels` / `InstallModel(id)` /
+    `RemoveModel(id)` / `Status` (absent/downloading/ready/error +
+    message) on the existing `inference-provider` socket;
+  - only allowlisted components of the server's own snap;
+  - authorise via snapd's `polkit` interface
+    (`com.canonical.myna.install-model`), no auto-install;
+  - write the RPC contract down in the branch
+    (`docs/model-install-rpc.md` or equivalent) so the Settings
+    work can implement against it;
+  - fix CI. Push to `model-first-run`.
+- **T3 — session snap: `myna-shell` + notifications.** Build
+  `myna-shell@canonical.com` from a pinned `canonical/myna` commit,
+  ship it in the session snap, enable it by default; fix the
+  snap-provided `desktop` slot notification policy so
+  `snap.myna.*` notifications are allowed. Open a PR against
+  `canonical/ubuntu-desktop-session-snap`.
+- **T4 — myna #123 CI.** Fix the one failing e2e job (kde,
+  resolute) or prove it is flaky; keep the portal shortcut change.
+  Push to `global-shortcuts`.
+- **T5 — Settings design (read-only).** Read
+  `client/myna-config` (`myna_settings.rs`, `onboarding*`,
+  `snap_install.rs`, `ports.rs`, adapters), the Myna snap apps and
+  D-Bus, the #122 status bus, and the daemon↔backend socket.
+  Produce the implementation plan for `myna.settings`: app entry,
+  model-missing view, download button, confined adapter (no
+  `pkexec`/`snap`), dconf storage decision, and app-grid entry
+  semantics (status vs dictation). No code edits.
+
+### Wave 2 (after T2/T5)
+
+- **T6 — `myna.settings` implementation.** App entry in the Myna
+  snap, model-missing view and download button wired to T2's RPC,
+  confined `myna-config` adapter, app-grid entry semantics.
+- **T7 — verification.** Local snap builds (myna with
+  #122+#123+settings, parakeet with T2), fresh VM boot, and the
+  no-terminal acceptance test: app grid, model-missing view,
+  download, shortcut, dictation, reboot, network failure + retry.
+- **T8 — image.** After the parakeet edge release, re-run PR #105;
+  rebuild the session snap cache with the extension
+  (`build-snaps.sh sync --desktop gnome`).
+
+Each agent output is reviewed by the manager; detailed independent
+verification is a separate task (T7).
