@@ -584,3 +584,23 @@ Consequences:
   only unverified link is the store release itself.
 - The test VM was restored to baseline (store rev 30, int8
   installed, server active; `myna:backend` reconnected manually).
+
+## Status snapshot (2026-12-12)
+
+| Task | State | Notes |
+|---|---|---|
+| T1 #122 e2e | running | 13 e2e failures; harness fix |
+| T2 #124 rework | running | RPC + polkit + contract doc |
+| T3 session snap | running | myna-shell + notification policy |
+| T4 #123 CI | fixed `5640edb` | CI pending, 0 failures |
+| T5 Settings design | done | see the design section |
+| T6 Settings impl | running | branch `settings-confined` |
+| T7 verification | planned | local image path chosen |
+| T8 image #105 | blocked | parakeet edge release |
+| T9 image/VM feasibility | done | local image is viable |
+| T10 sideload component | done | fails; demo simulates the store |
+
+The demo will use a locally built image (or a provisioned VM) with
+local myna/parakeet/session snaps, a simulated component install
+for the download step, and the real store-snap `snapctl install`
+as separate evidence.
