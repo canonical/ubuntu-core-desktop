@@ -497,3 +497,33 @@ releases and the image PR #105 re-run are a later handoff.
 
 Verification tooling is kept in scratch, not committed, unless it
 is generally useful to the image repo.
+
+## Settings design (T5, 2026-12-12)
+
+The confined Settings UI is a `confined` cargo feature of
+`client/myna-config` shipped as `myna.settings` in the Myna snap:
+a new `src/confined/` composition root, no `pkexec`/`snap`/snapd
+REST, model state read over the `inference-provider` socket
+(PR #124's RPC), GSettings kept on the snap-private keyfile
+(`GSETTINGS_BACKEND=keyfile`, `$SNAP_USER_COMMON/.config`), and the
+model card (Download/Remove/Retry) first on the General page.
+
+**UX change:** the app-grid entry opens **Settings**, not the HUD.
+The HUD renders nothing until dictation starts and takes focus
+without the shell extension; it remains the overlay launched by
+`myna-shell`/`myna-hud-host`. This supersedes "HUD is the preferred
+app-grid entry". The shortcut does the dictation; opening Myna from
+the grid shows status/settings and the model card while the model
+is absent.
+
+Key risks from the design:
+- the provider's root service calling polkit may be authorized
+  silently (UID 0) instead of prompting; verify the actual UX;
+- `snapctl install` outside hooks on snapd 2.76 is the linchpin
+  and still unverified (only fake-snapctl tests);
+- the wire contract must match T2's `docs/model-install-rpc.md`;
+- `myna.desktop` from #122 maps to the daemon app name via the
+  file name; T6 replaces it with `settings.desktop`.
+
+Status: T4 fixed #123's e2e failure (`5640edb`, CI pending).
+T5 design complete; T6 (implementation) waits for T2's contract.
