@@ -604,11 +604,20 @@ parakeet branch still carries the old install hook (it calls
 `modelctl use-engine`), so the *no-auto-install* behaviour needs an
 integration branch that merges #122's hook fix with T2's RPC.
 
-Plan: after T6, push an integration branch (e.g. `local/first-run`),
-let CI publish `latest/edge/local-first-run`, and seed that channel
-in the local image (model `default-channel`), with the session snap
-from PR #46. The model download is then real: asserted parakeet +
-store component + polkit.
+Plan: push an integration branch `local/first-run` (T7a is merging
+#122 + #123 + #124 now; T6 follows), let CI publish
+`latest/edge/local-first-run`, and seed that channel in the local
+image (model `default-channel`), with the session snap from PR #46.
+The model download is then real: asserted parakeet + store
+component + polkit.
+
+The local image can be signed: the `test` signing key is in the
+snap keyring and matches `ci/account-key.assert`, and `build.sh`
+signs a model `.json` with `snap sign -k test`. So the model can be
+edited to point myna/myna-parakeet at the branch channel and built
+locally. The gadget needs two new connections beyond PR #105's six:
+`ubuntu-desktop-session:dbus-myna-dictation-client` ->
+`myna:dictation` and `myna-parakeet:polkit` -> `:polkit`.
 
 ## Status snapshot (2026-12-12)
 
@@ -620,7 +629,8 @@ store component + polkit.
 | T4 #123 CI | fixed `5640edb` | CI pending, 0 failures |
 | T5 Settings design | done | see the design section |
 | T6 Settings impl | running | branch `settings-confined` |
-| T7 verification | planned | local image path chosen |
+| T7 verification | running | T7a integration branch + channel; image/VM next |
+| T7a integration | running | `local/first-run`, merges #122+#123+#124 |
 | T8 image #105 | blocked | parakeet edge release |
 | T9 image/VM feasibility | done | local image is viable |
 | T10 sideload component | done | fails; demo uses asserted branch channels |
