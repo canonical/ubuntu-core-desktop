@@ -755,14 +755,14 @@ Bugs found and fixed during the run:
 
 | Task | State | Notes |
 |---|---|---|
-| T1 #122 e2e | harness fix `4670515` | branch contains current main; the 13 e2e failures reproduce without #122's hook change and appear main-wide; GitHub API is hanging on this host so the final run is unconfirmed |
+| T1 #122 e2e | final `f9cad9e1` | harness fix + visible `myna.desktop` dropped (Settings is the grid entry; hidden HUD entry is #126); branch contains current main; the 13 e2e failures are main-wide |
 | T2 #124 rework | done `9ca4bfa` | `models.list/status/install/remove`, polkit with `SO_PEERCRED`, `unasserted_snap` handling, contract doc; 2 CI failures are store upload queue, not build |
 | T3 session snap | PR #46 | myna-shell built/enabled; live VM verified; new `dbus-myna-dictation-client` plug; notification fix is in snapd |
-| T4 #123 CI | fixed `5640edb` | CI pending, 0 failures |
+| T4 #123 CI | fixed, body corrected | portal body now matches the diff; e2e failures are main-wide |
 | T5 Settings design | done | see the design section |
-| T6 Settings impl | done `3477d8a`, PR #125 | confined app, model card, snap packaging, RPC contract test; `snapcraft pack` deferred to T7a |
+| T6 Settings impl | done `116e55de`, PR #125 | confined app, model card, snap packaging, RPC contract test; rustfmt, layering allowlist and deb BSD/LGPL licence CI fixes |
 | T7 verification | done | fresh image + VM, no workarounds; all acceptance steps pass; only the store component transport is simulated |
-| T7a integration | done `1ab70edf` | merges #122+#123+#124+#125 (Settings); one desktop entry (Settings); local artifacts built; store channel still blocked |
+| T7a integration | done `3ef8441b` | final merge of the fixed #124, HUD #126, Settings #125, portal #123, session pin; local artifacts built; store channel still blocked; published as `local-first-run` |
 | T8 image #105 | blocked | parakeet edge release |
 | T9 image/VM feasibility | done | local image is viable |
 | T10 sideload component | done | fails; demo uses asserted branch channels |

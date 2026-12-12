@@ -43,10 +43,10 @@ from the field being dictated into.
 
 | PR | What it changes | Why | Status / dependency |
 |---|---|---|---|
-| `canonical/myna#122` | Parakeet hook fix, HUD desktop entry + icon, `myna.status` session bus, e2e harness | Stop the seed hook downloading the model; make the HUD and status usable in the session | Open, mergeable. Hook fix is the seed prerequisite. It also adds `myna.desktop`; drop that entry when #125 lands, or the grid shows two "Myna" entries. e2e matrix red (pre-existing). |
-| `canonical/myna#123` | GlobalShortcuts portal, daemon shortcut ownership, e2e harness fixes | The daemon registers Super+T itself; no manual shortcut setup | Open, mergeable. e2e matrix red (pre-existing); the two build jobs fail only at the store upload queue. The PR description is stale (it describes the session extension); the diff is the portal change. |
+| `canonical/myna#122` | Parakeet hook fix, HUD app + icon, `myna.status` session bus, e2e harness | Stop the seed hook downloading the model; make the HUD and status usable in the session | Open, mergeable, head `f9cad9e1`. Hook fix is the seed prerequisite. Adds no visible app-grid entry: the grid entry is #125's Settings, the hidden HUD entry is #126's `hud.desktop`. e2e matrix red (pre-existing). |
+| `canonical/myna#123` | GlobalShortcuts portal, daemon shortcut ownership, e2e harness fixes | The daemon registers Super+T itself; no manual shortcut setup | Open, mergeable. e2e matrix red (pre-existing); the two build jobs fail only at the store upload queue. The PR description now matches the portal change. |
 | `canonical/myna#124` | Provider model RPC, polkit authorisation, no-model server startup, polkit reply fix | Let the backend install/remove its own components on request, with a real prompt | Open, mergeable. The four build jobs fail only at the store upload queue. Adds the `polkit` plug; the store may want a manual review. Its contract doc is the dependency for #125. |
-| `canonical/myna#125` | Confined Settings app, model card, `settings.desktop`, `ModelAbsent` for the HUD | Give the user a GUI to see and install the model | Open, mergeable; depends on #124's contract. Functional tests pass, but three non-e2e CI jobs need small fixups: rustfmt import order, the layering test versus the confined composition root, and the deb licence check for zerocopy. |
+| `canonical/myna#125` | Confined Settings app, model card, `settings.desktop`, `ModelAbsent` for the HUD | Give the user a GUI to see and install the model | Open, mergeable, head `116e55de`; depends on #124's contract. The three non-e2e CI fixups are done (rustfmt, the layering allowlist for the confined composition root, the deb BSD/LGPL licences). |
 | `canonical/myna#126` | Extension starts the renderer through snapd's privileged desktop launcher; hidden `hud.desktop` | `snap run` from the confined shell dies on the inherited seccomp filter | Open, mergeable. e2e matrix red; the build jobs fail only at the store upload queue. Paired with #46, which pins `9fb19d6`. |
 | `canonical/ubuntu-desktop-session-snap#46` | Ship/enable the `myna-shell` extension, make the shell the polkit agent, add the dictation-client plug | No layer-shell; the HUD needs a host; auth needs an agent | Open. `snap` CI green. Pins #126. The image consumes the session snap from the repo's `desktop-26-latest` release artifact. |
 | `canonical/ubuntu-core-desktop#105` | Seeds `myna` + `myna-parakeet`, six gadget connections, no model | Make Myna present on a fresh image without the model | Draft. The boot gate fails at the 30-minute seed timeout because store edge parakeet rev 30 downloads the model in its hook. Blocked on the parakeet release; two more connections are needed after #46. |
@@ -55,10 +55,11 @@ from the field being dictated into.
 
 A fresh image and a fresh VM overlay were built from the merged tree
 (local integration branch merging #122, #123, #124, #125, #126 and
-#46's pinned extension; one final commit drops `myna.desktop`) and
-acceptance was run with no workarounds of any kind. Tests: server 2492
-passed, confined `myna-config` 38 suites, shellcheck and extension GJS
-clean.
+#46's pinned extension) and acceptance was run with no workarounds of
+any kind. The final local commit that dropped the duplicate visible
+desktop entry is now redundant because #122 itself adds no visible
+entry. Tests: server 2492 passed, confined `myna-config` 38 suites,
+shellcheck and extension GJS clean.
 
 Step sequence:
 
@@ -124,7 +125,7 @@ verification was not a walkthrough:
 
 1. Review and merge the Myna PRs and the session PR, in this order:
    #124 (contract), #122/#123 (rebase one; same `snapcraft.yaml`), #125
-   (drop `myna.desktop`), #126, then #46. Land #125's CI fixups first.
+   (its CI fixups are in), #126, then #46.
 2. Release `myna` and `myna-parakeet` edge revisions from the merged
    branches. The myna revision must include #122/#123/#125/#126 (hidden
    `hud.desktop`, Settings, portal); store rev 45's HUD exits against
@@ -140,7 +141,7 @@ verification was not a walkthrough:
 4. After #46 lands and the session snap is released, add the two final
    gadget connections to #105:
    `ubuntu-desktop-session:dbus-myna-dictation-client` -> `myna:dictation`
-   and `myna-parakeet:polkit` -> `:polkit`. Then re-run #105's checks.
+   and `myna-parakeet:polkit` -> `system:polkit`. Then re-run #105's checks.
 5. The snapd notification follow-up (`desktop.go` peer rules) is still
    needed for the daemon's notification fallback, but it does not block
    dictation: the extension's registration suppresses the fallback
