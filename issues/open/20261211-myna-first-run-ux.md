@@ -528,6 +528,23 @@ Key risks from the design:
 Status: T4 fixed #123's e2e failure (`5640edb`, CI pending).
 T5 design complete; T6 (implementation) waits for T2's contract.
 
+T6 result: `settings-confined` at `3477d8a` implements the confined
+app, the model card (Download/Retry/Remove/App Center, indeterminate
+spinner, 1 s/5 s polling, 3-failure tolerance), the `myna.settings`
+entry and `settings.desktop`, the `settings` D-Bus slot, the
+`blueprint-compiler`/po/icon parts, and `ResolveError::ModelAbsent`
+for the HUD. It reconciled the RPC vocabulary with T2's
+`docs/model-install-rpc.md` (`models.list/status/install/remove`,
+`model.accepted`, `provider.error`, states
+absent/downloading/installing/removing/ready/error). Tests:
+`cargo test -p myna-config --features confined` (715 lib tests +
+suites), orchestrator 138, GTK card tests 9, clippy/fmt/i18n
+clean. `snapcraft pack` was skipped (T7a builds it). The v1
+confined app ships only the Dictation page and model card;
+captions/transcribe/diagnostics stay in the deb for now. The
+`desktop-legacy` plug auto-connects to `:desktop-legacy` (verified
+in the VM), so no gadget entry is needed for it.
+
 ## Verification tooling (T9, 2026-12-12)
 
 - Local image build is feasible and cheap: `build.sh` drives
@@ -657,7 +674,7 @@ only the download transport is simulated.
 | T3 session snap | PR #46 | myna-shell built/enabled; live VM verified; new `dbus-myna-dictation-client` plug; notification fix is in snapd |
 | T4 #123 CI | fixed `5640edb` | CI pending, 0 failures |
 | T5 Settings design | done | see the design section |
-| T6 Settings impl | running | branch `settings-confined` |
+| T6 Settings impl | done `3477d8a` | confined app, model card, snap packaging, RPC contract test; `snapcraft pack` deferred to T7a |
 | T7 verification | running | T7a integration branch + channel; image/VM next |
 | T7a integration | running | `local/first-run`, merges #122+#123+#124 |
 | T8 image #105 | blocked | parakeet edge release |
