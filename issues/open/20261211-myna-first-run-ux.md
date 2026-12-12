@@ -242,3 +242,20 @@ After the release, re-run the image checks; the model/gadget
 content is unchanged. The boot gate should then take roughly the
 KDE gate's ~16 minutes (the arm64 image build is ~5 minutes, but
 it does not run the amd64 boot gate).
+
+### Myna PR CI (2026-12-12)
+
+- #122 and #124: mergeable, 0 failed, 15 checks still
+  pending/running. Wait for green, then rebase-merge (or the user
+  merges).
+- #123 (portal): coverage and e2e (noble, kde/resolute) failed;
+  the agent pushed a fix at `663dfba` and the new runs are
+  pending.
+- Image PR #105 is now a **draft** with a comment explaining the
+  30-minute seed timeout; it stays blocked on the parakeet edge
+  release.
+- Critical path: merge #122 + #124, then a new `myna-parakeet`
+  edge release (publisher charles05) containing the hook fix and
+  the server install. The `myna` edge release with #122's
+  `snap/gui`/status and #123's portal is also needed for the HUD
+  and shortcut. After both releases, re-run #105's checks.
