@@ -219,3 +219,26 @@ of the 812 MB model in the image. The old edge parakeet hook may
 download at first boot rather than seed, so the image-size
 constraint holds; the new parakeet release fixes the first-run
 notice/status. The GNOME amd64 image check is still running.
+
+### Boot gate failure (PR #105)
+
+The GNOME amd64 boot gate failed at the 30-minute timeout:
+`snap seeding did not finish within 30 minutes`. The image seeds
+the edge `myna-parakeet` revision whose install hook calls
+`modelctl use-engine`, which ends in `snapctl install` and
+downloads the 812 MB int8 model during seeding. The arm64 job
+passes because it does not run the amd64 boot gate; the image
+artifact is 2.227 GB (no model in the artifact; the gate VM
+downloads it and times out).
+
+The image PR is blocked until a new `myna-parakeet` edge release
+contains both:
+- #122: the install/connect hooks no longer call `use-engine`/
+  `use-model`; the install hook writes `cache.active-engine=cpu`.
+- #124: the server installs `+model-parakeet-int8` on first start
+  with `model-status` and retries.
+
+After the release, re-run the image checks; the model/gadget
+content is unchanged. The boot gate should then take roughly the
+KDE gate's ~16 minutes (the arm64 image build is ~5 minutes, but
+it does not run the amd64 boot gate).
