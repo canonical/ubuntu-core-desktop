@@ -527,3 +527,31 @@ Key risks from the design:
 
 Status: T4 fixed #123's e2e failure (`5640edb`, CI pending).
 T5 design complete; T6 (implementation) waits for T2's contract.
+
+## Verification tooling (T9, 2026-12-12)
+
+- Local image build is feasible and cheap: `build.sh` drives
+  `ubuntu-image`; `--snap <file>` replaces a model snap by name and
+  seeds it as an unasserted `x1` revision. Use the PR #105 worktree
+  model (it already has myna/parakeet and the six connections).
+  With the warm snap cache the build is ~5-10 min; build under
+  `/var/tmp/opencode/myna-image-build`, VM overlay in RAM (needs a
+  larger lease than the current 10 GB).
+- The session snap is downloaded prebuilt by the image CI. A PR
+  artifact with the wayland/x11 slots already exists
+  (`ubuntu-desktop-session_20261211+git23c4c3e_amd64.snap`); use it
+  until T3's PR artifact is ready.
+- Local myna/parakeet builds: snapcraft+LXD ~20-40 min / ~10 min.
+  CI artifacts `snap-myna-amd64` and `snap-parakeet-amd64` (14-day
+  retention) are an alternative.
+- Components cannot be seeded, and for a sideloaded snap
+  `snapctl install +component` is expected to fail (no store
+  revision). The model download may need to be simulated with a
+  local component install; T10 tests this before the demo design
+  is fixed.
+- Boot checks: reuse the CI gate steps (sshd after
+  `snapd.seeded`, `snapd.seeded` active, gnome-shell, seat0
+  session), not the workflow itself.
+- Fallback: boot the current image, sideload the session snap
+  (install + reboot), then myna/parakeet + connections + component.
+- Do not use `--preseed`; local first boot is ~2-4 min.
