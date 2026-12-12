@@ -622,7 +622,10 @@ PR: https://github.com/canonical/ubuntu-desktop-session-snap/pull/46
   can call `com.canonical.Myna.Dictation`; the **image gadget must
   add a seventh connection**:
   `ubuntu-desktop-session:dbus-myna-dictation-client` ->
-  `myna:dictation` (the myna snap already declares the slot).
+  `myna:dictation` (the myna snap already declares the slot). Add it
+  to image PR #105 only after the session snap release carries the
+  plug; the local demo image build adds it locally against the PR
+  #46 artifact.
 - Live VM: the extension loaded, registered with the daemon, and
   all myna AppArmor denials disappeared; the HUD renderer launched
   through `snap run myna.hud`.
