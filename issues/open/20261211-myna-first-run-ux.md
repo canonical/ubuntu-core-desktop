@@ -619,6 +619,35 @@ locally. The gadget needs two new connections beyond PR #105's six:
 `ubuntu-desktop-session:dbus-myna-dictation-client` ->
 `myna:dictation` and `myna-parakeet:polkit` -> `:polkit`.
 
+### Branch-channel caveat (T11, 2026-12-12)
+
+`latest/edge/model-first-run` rev 95 is stale: version
+`0.3.3+git902.4cb4e098` (commit `4cb4e09`) predates the RPC/polkit
+commits, so it has no `models.*` RPC and no `polkit` plug. The
+branch-tip build (`9ca4bfa`) failed at "Upload and release" for the
+parakeet on both arches; the likely cause is store review of the
+new `polkit` plug, unproven. `latest/edge/local-first-run` does not
+exist yet (T7a still building).
+
+Cleared risk: `/usr/share/polkit-1/actions` **is writable** on the
+image (`/dev/vda5[/system-data/...]`, ext4 rw), and the branch's
+policy registers correctly when placed manually (`pkaction`
+shows `auth_admin` for both actions). The blocker is the store
+upload, not the rootfs.
+
+Asserted component install works (rev 95): `snap remove
+myna-parakeet+model-parakeet-int8` then `snapctl install
++model-parakeet-int8` from inside the snap succeeded (from the
+local cache; the refresh itself downloaded 729 MB). So the real
+path is proven once an asserted revision with the RPC exists.
+
+Demo fallback if the branch upload stays blocked: sideload the
+locally built integration parakeet (with the polkit plug), connect
+`myna-parakeet:polkit` (test whether snapd installs the policy for
+an unasserted snap), and install the local `.comp` as the simulated
+store step. The RPC, polkit prompt and UI state machine are real;
+only the download transport is simulated.
+
 ## Status snapshot (2026-12-12)
 
 | Task | State | Notes |
@@ -634,7 +663,7 @@ locally. The gadget needs two new connections beyond PR #105's six:
 | T8 image #105 | blocked | parakeet edge release |
 | T9 image/VM feasibility | done | local image is viable |
 | T10 sideload component | done | fails; demo uses asserted branch channels |
-| T11 asserted branch test | running | rev 95 component install + polkit |
+| T11 asserted branch test | done | rev 95 is stale (pre-RPC/polkit); branch-tip upload blocked at store release; rootfs is polkit-writable; asserted component install works |
 
 The demo will use a locally built image (or a provisioned VM) with
 local myna/parakeet/session snaps, a simulated component install
