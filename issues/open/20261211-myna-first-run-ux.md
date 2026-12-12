@@ -472,3 +472,28 @@ flaky).
 
 Each agent output is reviewed by the manager; detailed independent
 verification is a separate task (T7).
+
+## Verification-first strategy (2026-12-12)
+
+Store releases (`myna` edge, `myna-parakeet` edge) need agreement
+with charles05 and may take weeks. We therefore verify with
+**locally built snaps** and produce an evidence package that shows
+the no-terminal flow working, to support that discussion. The store
+releases and the image PR #105 re-run are a later handoff.
+
+- Build `myna` (integration of #122 + #123 + Settings) and
+  `myna-parakeet` (#122 + on-request #124) locally.
+- Use the session snap PR's CI artifact for the `myna-shell`
+  extension and notification policy if it is installable; build it
+  locally otherwise.
+- Preferred: build a local image that seeds the local snaps, so the
+  app grid, seeding and connections are real. Fallback: boot the
+  current image and provision the local snaps with a test script.
+- Acceptance evidence: screenshots and logs for app grid, model
+  missing, polkit prompt, download, shortcut, dictation, reboot,
+  and network failure, with a short README Charles can follow.
+- Deliver a short PR briefing for the charles05 discussion: what
+  each PR changes, why, risk, and the verification evidence.
+
+Verification tooling is kept in scratch, not committed, unless it
+is generally useful to the image repo.
