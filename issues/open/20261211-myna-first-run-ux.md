@@ -751,17 +751,53 @@ Bugs found and fixed during the run:
 - Notifications from `snap.myna.*` remain AppArmor-denied; the fix
   is in snapd's `desktop` interface (desktop.go peers), a follow-up.
 
+## Maintainer review and fixes (2026-12-13)
+
+The independent review ran on `moonshotai/kimi-k3.1-pro` (the
+`gpt-6.2-sol` endpoints were blocked by ZDR guardrails). Verdicts:
+#122 endorse; #123, #124, #125, #126, #46 and #105 revise.
+
+Blocking findings and their fixes:
+- #124: the model state file lived beside the socket inside the
+  client-writable `inference-provider` share, and `_persist` used a
+  predictable `.tmp` that followed symlinks; fixed at `e0ec8135`
+  (state at `$SNAP_COMMON/model-state.json`, `O_EXCL|O_NOFOLLOW`
+  atomic writes, `provider.env` hardened, peer-disconnect during
+  authorization).
+- #125: the 5 s reply timeout raced polkit authentication; polling
+  could overwrite the pending operation; cancellation wakers leaked;
+  removal/poll errors were collapsed; `ModelAbsent` was inferred from
+  a missing socket. Fixed at `ffc1427a` (130 s auth budget,
+  single-flight operations, waker drop, distinct installing/removing/
+  poll-failure states, explicit `model_not_installed` mapping).
+- #126: disabling the extension left the privileged HUD running, and
+  a reuse/exit race could wedge supervision. Fixed at `dcae2a1e`
+  (quit action + bounded name wait, `launchGuard.js`).
+- #46: the seeder enabled the extension when reading
+  `disabled-extensions` failed. Fixed at `0d8e2a27`, pin bumped to
+  `dcae2a1e`.
+- #123: portal session loss was not supervised. The fix was written
+  but lost when the scratch worktree expired before it was pushed;
+  #123 is still at `617e68a4` and needs the fix redone.
+- #105: unchanged; add the two connections after the session and
+  parakeet releases.
+
+The integration branch `local-first-run` at `3ef8441b` predates these
+fixes. A re-merge, rebuild and fresh acceptance run is still needed
+to prove the fixed heads; the prior acceptance evidence is preserved
+on disk but used the pre-review integration tree.
+
 ## Status snapshot (2026-12-12)
 
 | Task | State | Notes |
 |---|---|---|
-| T1 #122 e2e | final `f9cad9e1` | harness fix + visible `myna.desktop` dropped (Settings is the grid entry; hidden HUD entry is #126); branch contains current main; the 13 e2e failures are main-wide |
+| T1 #122 e2e | final `f9cad9e1`, endorsed | harness fix + visible `myna.desktop` dropped (Settings is the grid entry; hidden HUD entry is #126); the 13 e2e failures are main-wide |
 | T2 #124 rework | done `9ca4bfa` | `models.list/status/install/remove`, polkit with `SO_PEERCRED`, `unasserted_snap` handling, contract doc; 2 CI failures are store upload queue, not build |
 | T3 session snap | PR #46 | myna-shell built/enabled; live VM verified; new `dbus-myna-dictation-client` plug; notification fix is in snapd |
-| T4 #123 CI | fixed, body corrected | portal body now matches the diff; e2e failures are main-wide |
+| T4 #123 CI | body corrected; fix pending | portal session-loss supervision was written but lost with the expired worktree; #123 is still at `617e68a4` |
 | T5 Settings design | done | see the design section |
-| T6 Settings impl | done `116e55de`, PR #125 | confined app, model card, snap packaging, RPC contract test; rustfmt, layering allowlist and deb BSD/LGPL licence CI fixes |
-| T7 verification | done | fresh image + VM, no workarounds; all acceptance steps pass; only the store component transport is simulated |
+| T6 Settings impl | `ffc1427a`, PR #125 | confined app, model card, RPC contract; review fixes for the auth timeout, single-flight, waker leak, removal/poll semantics and `ModelAbsent`; non-e2e CI green |
+| T7 verification | pre-review run passed; re-run pending | fresh image + VM, no workarounds, only the store component transport simulated; the fixed PR heads still need a re-merge, rebuild and acceptance run |
 | T7a integration | done `3ef8441b` | final merge of the fixed #124, HUD #126, Settings #125, portal #123, session pin; local artifacts built; store channel still blocked; published as `local-first-run` |
 | T8 image #105 | blocked | parakeet edge release |
 | T9 image/VM feasibility | done | local image is viable |
