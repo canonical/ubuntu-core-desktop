@@ -797,13 +797,16 @@ The integration branch was rebuilt from the five fixed heads at
   left; re-enabling relaunches and re-adopts.
 - Nine connections, clean seed, no model; local `.comp` -> ready;
   reboot; backend down/Retry.
-- Remaining: an intermittent portal startup race on the first reboot
-  (`xdg-desktop-portal` used `gtk.portal` before the GNOME backend,
-  so `GlobalShortcuts` was absent until the frontend restarted; the
-  second reboot was fine) — a session/portal ordering issue, not
-  Myna; and a cosmetic persisted `model-state.json` that keeps the
-  old `unasserted_snap` error after the out-of-band install while
-  the live card is ready.
+- The intermittent portal startup race was fixed in session PR #47
+  (`b02f2b5d`): pin `XDG_CURRENT_DESKTOP=ubuntu:GNOME` in the portal
+  app environment, so the frontend selects the GNOME backend even
+  when a client activates it before gnome-session publishes the
+  desktop value. Six reboots verified, the daemon binds ~6-8 s after
+  start with no portal restart, and the session CI is green; the Myna
+  daemon already retried `UnknownMethod` correctly.
+- Remaining cosmetic: the persisted `model-state.json` keeps the old
+  `unasserted_snap` error after the out-of-band install while the
+  live card is ready.
 
 ## Status snapshot (2026-12-12)
 
