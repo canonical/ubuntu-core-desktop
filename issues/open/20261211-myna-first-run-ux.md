@@ -874,3 +874,105 @@ PR: https://github.com/canonical/ubuntu-desktop-session-snap/pull/46
 - Risk: the store myna rev 45 HUD exits immediately against the
   pinned extension; the image must ship a myna snap built from a
   matching commit (the integration build).
+
+## Model strategy decision (2026-12-13)
+
+The product bar is the dictation experience most Android users get by
+default: the cloud-backed recogniser, not the on-device fallback. We
+are matching that locally, so no audio leaves the machine. The
+consequence is accepted explicitly: a local model in the 70-100 MB
+class (Whisper tiny/base) cannot hold the acoustic, lexical and
+punctuation capacity for that bar, so the product ships larger models,
+in the 650 MB - 1.5 GB class, downloaded on demand rather than baked
+into the image.
+
+- **No baked model in the final image.** A model in the seed is copied
+  to the data partition on first boot, so it occupies roughly twice its
+  size; it is also a language bet that is wrong for every user outside
+  the model's languages. The image seeds the Myna client (and one
+  engine runtime); the model is a snap component of the inference
+  backend, downloaded on first activation, matched to the user's locale
+  and hardware. It lives on the data partition and survives OS
+  refreshes.
+- **First-run flow.** Ask the dictation language (default: system
+  language), confirm the shortcut through the GlobalShortcuts portal,
+  show the engine/model and its size, and download with progress and
+  polkit. This belongs after login (the portal needs the user session),
+  not in the pre-login wizard; the wizard can pass the system language
+  and hand off. The shortcut confirmation and the language question are
+  one flow, so the user is never told dictation is ready and then finds
+  Super+T does nothing.
+- **Model matrix.** Parakeet TDT 0.6B v3 int8 (812 MB disk, ~700 MB
+  download) for its 25 European languages; Whisper small/large or a
+  language-specific engine outside them; Nemotron for GPU/NPU
+  hardware; FunASR/SenseVoice for Chinese/Japanese/Korean;
+  IndicConformer for Indic languages; Whisper large-v3-turbo as the
+  broad fallback. The matrix must be generated from the backend snaps'
+  actual model metadata (`model.yaml` / `model-components.json`), not
+  from a generic catalog. For reference, Myna's current components are
+  Whisper tiny 80 MB, base 150 MB, small 500 MB float16 (~250 MB int8),
+  large-v3 3.1 GB, large-v3-turbo 1.7 GB (653 MB AMD-NPU Q4NX).
+- **English-specific Parakeet.** The multilingual v3 is the current
+  model. NVIDIA also has an English-specific Parakeet variant with a
+  lower English WER, and English is a core market. Evaluate it against
+  the v3 on the Myna English corpus and, if it wins, offer it as the
+  English-locale model (the multilingual v3 remains for the other 24
+  languages). Confirm the exact model name/version and license before
+  adopting it; the repo currently pins the v3 multilingual.
+- **Starter exception.** If "dictation works on the first boot" is a
+  hard product requirement, the minimal exception is a small baked
+  starter (Whisper base, 150 MB, ~300 MB total) with the larger models
+  downloaded on request. Baking the 812 MB Parakeet is the language bet
+  the product rejects.
+- **The other half of the bar.** The model gets the acoustic quality
+  into Android's class on clean read speech; the Android experience
+  also includes contextual biasing, formatting and correction, which
+  is Myna product work, not a model download.
+
+The test image keeps the baked Parakeet (and the first-boot model
+install service) so dictation can be verified offline; the shipping
+image must drop both.
+
+## Audio series local verification (2026-12-13)
+
+The host-runtime audio series is merged into local `desktop/26`
+branches and verified on a local image. It is not pushed yet.
+
+- Local branches (rebased on current `origin/desktop/26`):
+  - ubuntu-core-desktop-snapd `7cc06a5`: #47 + #48 + #49.
+  - pipewire-snap `75168f8`: #14.
+  - core-base-desktop `6139352` + `ea4f211`: #96 + the
+    `generate-changelog` Launchpad fallback for rebased local builds.
+  - ubuntu-desktop-session-snap `2d7baab` + `526093c`: #43 + the host
+    `PIPEWIRE_RUNTIME_DIR` publication fix.
+  - ubuntu-desktop-a11y `7bf1be0`: #2.
+  - Image repo: `30f3806` (pack a11y from the repo root) and
+    `fcb0fe8` (publish the host PipeWire runtime dir in
+    `/etc/environment.d` instead of the old `snap.pipewire` path).
+- Verified on a local image with the local myna/parakeet snaps: the
+  host sockets are real in `/run/user/1000`; the session's
+  gsd-media-keys and gnome-shell are connected to them; the portal
+  binds `<Super>t`; speech into the virtual microphone is transcribed
+  and typed into the focused field; the HUD pill renders "Listening"
+  and disappears on stop.
+- The runnable myna image (`build-myna/pc.img`) has the `chrb`/`x`
+  autologin account, the int8 model component in the base and a
+  first-boot `myna-model-install.service`. Run it as `chrb` from the
+  desktop session with `run-qemu.sh` (it adds the PipeWire audio when
+  `${XDG_RUNTIME_DIR}/pipewire-0` exists).
+- Remaining: push the five `desktop/26` branches and the image-repo
+  commits after the human pass; rebuild/release the component snaps in
+  the coordinated order; the image PR #105 model/first-run strategy
+  above.
+
+## Current state (2026-12-13)
+
+- The myna PRs #122-#126 are still open; the image PR #105 is still a
+  draft. The audio series is local-only and verified.
+- The test image bakes the Parakeet model; the final product decision
+  is no baked model, on-demand locale-matched downloads, and an
+  English-specific Parakeet for the English core market.
+- The next design step is the locale -> engine/model matrix and the
+  first-run setup flow in the confined Myna Settings, plus the
+  context/formatting/correction layer that closes the gap to the
+  Android experience.

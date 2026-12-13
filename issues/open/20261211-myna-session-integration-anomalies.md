@@ -67,3 +67,13 @@ The end-to-end verification in
 - `20261211-snap-run-confined-session-seccomp.md` (fixed in the
   snapd fork: `desktop-launch` now allows `snap-seccomp` to map the
   snapd snap's libseccomp)
+
+## Update (2026-12-13)
+
+The host-runtime audio series (snapd#47, pipewire#14, core-base#96,
+session#43 + the host PIPEWIRE_RUNTIME_DIR fix, a11y#2) is merged into
+local desktop/26 branches and verified on a local image: real sockets
+in /run/user/1000, the session's gsd-media-keys and gnome-shell
+connected to them, dictation and the HUD working. The notification
+policy gap in snapd's `desktop.go` peers remains, as do the portal
+Realtime/Properties and `snap.myna.status` items above.

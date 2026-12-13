@@ -174,6 +174,47 @@ card is ready (cosmetic).
    dictation: the extension's registration suppresses the fallback
    while the HUD runs.
 
+## Model strategy decision (2026-12-13)
+
+The quality target is the Android Cloud dictation experience most
+users get by default, delivered locally. That bar cannot be met by a
+70-100 MB model, so the product ships larger models (650 MB - 1.5 GB)
+downloaded on demand, not baked into the image.
+
+- Seed the Myna client and one engine runtime; the model is a snap
+  component of the inference backend, downloaded on first activation,
+  matched to the user's locale and hardware, and kept on the data
+  partition across OS refreshes. A baked model costs roughly twice its
+  size (seed + data) and is a language bet.
+- First-run setup: dictation language (default system), shortcut
+  through the GlobalShortcuts portal, engine/model choice with size,
+  download with progress/polkit. After login, not in the pre-login
+  wizard; the wizard passes the system language and hands off.
+- Matrix: Parakeet v3 int8 (812 MB/~700 MB) for its 25 European
+  languages; Whisper/language-specific engines outside them; Nemotron
+  for GPU/NPU; FunASR/SenseVoice for CJK; IndicConformer for Indic;
+  Whisper large-v3-turbo as the broad fallback. Generate it from the
+  backend snaps' model metadata.
+- English-specific Parakeet: evaluate the English-only variant against
+  the multilingual v3 on the Myna English corpus; if it wins, use it
+  for English locales (a core market) and keep the v3 for the other 24
+  languages.
+- Starter exception: if "dictation works on first boot" is a hard
+  requirement, a baked Whisper base (150 MB, ~300 MB total) is the
+  minimal exception; the large models are still downloaded.
+- The acoustic model gets into Android's class on clean read speech;
+  the context/formatting/correction layer remains Myna product work.
+
+## Audio series status (2026-12-13)
+
+The host-runtime audio series (snapd#47, pipewire#14, core-base#96,
+session#43 + the host PIPEWIRE_RUNTIME_DIR fix, a11y#2) is merged into
+local desktop/26 branches and verified on a local image: real sockets
+in /run/user/1000, the session's audio clients connected, dictation
+and the HUD working. The image repo also has the a11y build fix and
+the /etc/environment.d host runtime dir fix. Not pushed yet; the
+human pass and the coordinated push/release remain.
+
 ## Known limits and open questions
 
 - Polkit uses `auth_admin`, so the admin password is required on every
