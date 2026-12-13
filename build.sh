@@ -2040,13 +2040,14 @@ if [[ ${desktop} == gnome ]]; then
     assert_single_a11y_bus_provider "${BUILD_DIR}/squashfs-root"
 fi
 # The systemd user manager reads /etc/environment.d/*.conf when it
-# starts, before any user service. The pipewire snap keeps its socket
-# under /run/user/<uid>/snap.pipewire, and the session helper publishes
-# PIPEWIRE_RUNTIME_DIR only once the desktop session is up - too late
-# for user services that start at default.target (e.g. snap.myna.myna
-# on a cold boot). Set it here so every user service inherits it from
-# the manager. ${XDG_RUNTIME_DIR} is expanded by systemd's environment
-# generator, not by this shell (hence the quoted heredoc).
+# starts, before any user service. The pipewire snap binds its sockets
+# in the host runtime directory (/run/user/<uid>), and the session
+# helper publishes the same value only once the desktop session is up -
+# too late for user services that start at default.target (e.g.
+# snap.myna.myna on a cold boot). Set it here so every user service
+# inherits it from the manager. ${XDG_RUNTIME_DIR} is expanded by
+# systemd's environment generator, not by this shell (hence the quoted
+# heredoc).
 # /etc is seeded at first boot from the factory writable tree
 # (usr/share/factory/writable/system-data/etc), so write the file to
 # both the base rootfs and the factory seed.
@@ -2056,7 +2057,7 @@ for environment_d_dir in \
 do
   mkdir -p "${environment_d_dir}"
   cat > "${environment_d_dir}/90-pipewire.conf" << 'EOF'
-PIPEWIRE_RUNTIME_DIR=${XDG_RUNTIME_DIR}/snap.pipewire
+PIPEWIRE_RUNTIME_DIR=${XDG_RUNTIME_DIR}
 EOF
 done
 # Polkit 127 uses this socket-activated helper instead of requiring the
