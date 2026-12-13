@@ -115,11 +115,11 @@ build_kf6_core26() {
     ./build.sh
 }
 
-# The recipe lives one level down, so the build - and the clean - happen
-# in snap/.
+# The recipe lives in snap/snapcraft.yaml, but its sources (launchers/)
+# are relative to the repository root, which is snapcraft's project
+# directory. Packing from snap/ makes snapcraft look for snap/launchers.
 build_ubuntu_desktop_a11y() {
-    SNAP_PROJECT_DIR="${PWD}/snap"
-    cd snap
+    SNAP_PROJECT_DIR="${PWD}"
     snapcraft_cmd pack
 }
 
