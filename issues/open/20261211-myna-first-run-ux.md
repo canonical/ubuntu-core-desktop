@@ -776,16 +776,34 @@ Blocking findings and their fixes:
 - #46: the seeder enabled the extension when reading
   `disabled-extensions` failed. Fixed at `0d8e2a27`, pin bumped to
   `dcae2a1e`.
-- #123: portal session loss was not supervised. The fix was written
-  but lost when the scratch worktree expired before it was pushed;
-  #123 is still at `617e68a4` and needs the fix redone.
-- #105: unchanged; add the two connections after the session and
-  parakeet releases.
+- #123: portal session loss was not supervised; fixed at `805c1c2d`
+  (rebased onto main, `Session.Closed` + portal owner loss, local
+  tests green, CI queued).
+- #105: unchanged; add **three** connections after the releases:
+  `myna-parakeet:polkit` -> `system:polkit`,
+  `ubuntu-desktop-session:dbus-myna-dictation-client` ->
+  `myna:dictation`, and
+  `ubuntu-desktop-session:dbus-myna-hud-client` -> `myna:hud`.
 
-The integration branch `local-first-run` at `3ef8441b` predates these
-fixes. A re-merge, rebuild and fresh acceptance run is still needed
-to prove the fixed heads; the prior acceptance evidence is preserved
-on disk but used the pre-review integration tree.
+The integration branch was rebuilt from the five fixed heads at
+`c851ad69` (`local-first-run-v3`) and published as
+`local-first-run`. Run 3, fresh image and VM, no workarounds:
+- A >10 s pause before authenticating the polkit dialog works (the
+  130 s install budget); the state file is at
+  `$SNAP_COMMON/model-state.json`, mode 600, outside the writable
+  share.
+- HUD pill via the privileged launcher without focus theft;
+  disabling the extension quits the renderer in 0.182 s with no pill
+  left; re-enabling relaunches and re-adopts.
+- Nine connections, clean seed, no model; local `.comp` -> ready;
+  reboot; backend down/Retry.
+- Remaining: an intermittent portal startup race on the first reboot
+  (`xdg-desktop-portal` used `gtk.portal` before the GNOME backend,
+  so `GlobalShortcuts` was absent until the frontend restarted; the
+  second reboot was fine) — a session/portal ordering issue, not
+  Myna; and a cosmetic persisted `model-state.json` that keeps the
+  old `unasserted_snap` error after the out-of-band install while
+  the live card is ready.
 
 ## Status snapshot (2026-12-12)
 
@@ -794,11 +812,11 @@ on disk but used the pre-review integration tree.
 | T1 #122 e2e | final `f9cad9e1`, endorsed | harness fix + visible `myna.desktop` dropped (Settings is the grid entry; hidden HUD entry is #126); the 13 e2e failures are main-wide |
 | T2 #124 rework | done `9ca4bfa` | `models.list/status/install/remove`, polkit with `SO_PEERCRED`, `unasserted_snap` handling, contract doc; 2 CI failures are store upload queue, not build |
 | T3 session snap | PR #46 | myna-shell built/enabled; live VM verified; new `dbus-myna-dictation-client` plug; notification fix is in snapd |
-| T4 #123 CI | body corrected; fix pending | portal session-loss supervision was written but lost with the expired worktree; #123 is still at `617e68a4` |
+| T4 #123 CI | fixed `805c1c2d`, mergeable | portal session-loss supervision (`Session.Closed` + owner loss), rebased onto main; local tests green, CI queued |
 | T5 Settings design | done | see the design section |
 | T6 Settings impl | `ffc1427a`, PR #125 | confined app, model card, RPC contract; review fixes for the auth timeout, single-flight, waker leak, removal/poll semantics and `ModelAbsent`; non-e2e CI green |
-| T7 verification | pre-review run passed; re-run pending | fresh image + VM, no workarounds, only the store component transport simulated; the fixed PR heads still need a re-merge, rebuild and acceptance run |
-| T7a integration | done `3ef8441b` | final merge of the fixed #124, HUD #126, Settings #125, portal #123, session pin; local artifacts built; store channel still blocked; published as `local-first-run` |
+| T7 verification | run 3 passed on the fixed heads | fresh image + VM, no workarounds, >10 s polkit wait, state outside the share, HUD disable/relaunch, nine connections, reboot; only the store component transport simulated |
+| T7a integration | done `c851ad69` | merges the five fixed heads (#122/#123/#124/#125/#126); local artifacts and run 3 built; published as `local-first-run`; store channel still blocked |
 | T8 image #105 | blocked | parakeet edge release |
 | T9 image/VM feasibility | done | local image is viable |
 | T10 sideload component | done | fails; demo uses asserted branch channels |

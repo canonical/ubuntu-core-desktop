@@ -44,12 +44,12 @@ from the field being dictated into.
 | PR | What it changes | Why | Status / dependency |
 |---|---|---|---|
 | `canonical/myna#122` | Parakeet hook fix, HUD app + icon, `myna.status` session bus, e2e harness | Stop the seed hook downloading the model; make the HUD and status usable in the session | Open, mergeable, head `f9cad9e1`. Hook fix is the seed prerequisite. Adds no visible app-grid entry: the grid entry is #125's Settings, the hidden HUD entry is #126's `hud.desktop`. e2e matrix red (pre-existing). |
-| `canonical/myna#123` | GlobalShortcuts portal, daemon shortcut ownership, e2e harness fixes | The daemon registers Super+T itself; no manual shortcut setup | Open, mergeable. e2e matrix red (pre-existing); the two build jobs fail only at the store upload queue. The PR description now matches the portal change. |
-| `canonical/myna#124` | Provider model RPC, polkit authorisation, no-model server startup, polkit reply fix | Let the backend install/remove its own components on request, with a real prompt | Open, mergeable. The four build jobs fail only at the store upload queue. Adds the `polkit` plug; the store may want a manual review. Its contract doc is the dependency for #125. |
-| `canonical/myna#125` | Confined Settings app, model card, `settings.desktop`, `ModelAbsent` for the HUD | Give the user a GUI to see and install the model | Open, mergeable, head `116e55de`; depends on #124's contract. The three non-e2e CI fixups are done (rustfmt, the layering allowlist for the confined composition root, the deb BSD/LGPL licences). |
-| `canonical/myna#126` | Extension starts the renderer through snapd's privileged desktop launcher; hidden `hud.desktop` | `snap run` from the confined shell dies on the inherited seccomp filter | Open, mergeable. e2e matrix red; the build jobs fail only at the store upload queue. Paired with #46, which pins `9fb19d6`. |
-| `canonical/ubuntu-desktop-session-snap#46` | Ship/enable the `myna-shell` extension, make the shell the polkit agent, add the dictation-client plug | No layer-shell; the HUD needs a host; auth needs an agent | Open. `snap` CI green. Pins #126. The image consumes the session snap from the repo's `desktop-26-latest` release artifact. |
-| `canonical/ubuntu-core-desktop#105` | Seeds `myna` + `myna-parakeet`, six gadget connections, no model | Make Myna present on a fresh image without the model | Draft. The boot gate fails at the 30-minute seed timeout because store edge parakeet rev 30 downloads the model in its hook. Blocked on the parakeet release; two more connections are needed after #46. |
+| `canonical/myna#123` | GlobalShortcuts portal, daemon shortcut ownership, e2e harness fixes | The daemon registers Super+T itself; no manual shortcut setup | Open, mergeable, head `805c1c2d` (rebased). Supervises `Session.Closed` and portal owner loss. e2e matrix red (pre-existing); the build jobs fail only at the store upload queue. |
+| `canonical/myna#124` | Provider model RPC, polkit authorisation, no-model server startup, polkit reply fix | Let the backend install/remove its own components on request, with a real prompt | Open, mergeable, head `e0ec8135`. Review fix: state file outside the writable share with `O_EXCL|O_NOFOLLOW` writes, `provider.env` hardened, disconnect during authorization. Build jobs fail only at the store upload queue; the `polkit` plug may need store review. Contract doc is the dependency for #125. |
+| `canonical/myna#125` | Confined Settings app, model card, `settings.desktop`, `ModelAbsent` for the HUD | Give the user a GUI to see and install the model | Open, mergeable, head `ffc1427a`; depends on #124's contract. Review fixes: 130 s auth budget, single-flight operations, waker drop, distinct installing/removing/poll states, `ModelAbsent` from `model_not_installed`; non-e2e CI green. |
+| `canonical/myna#126` | Extension starts the renderer through snapd's privileged desktop launcher; hidden `hud.desktop` | `snap run` from the confined shell dies on the inherited seccomp filter | Open, mergeable, head `dcae2a1e`. Disabling the extension quits the privileged HUD; the launch-guard reuse race is fixed. e2e matrix red; build jobs fail only at the store upload queue. Paired with #46, which pins `dcae2a1e`. |
+| `canonical/ubuntu-desktop-session-snap#46` | Ship/enable the `myna-shell` extension, make the shell the polkit agent, add the dictation- and HUD-client plugs | No layer-shell; the HUD needs a host; auth needs an agent | Open, head `0d8e2a27`; `snap` CI green. Pins #126 `dcae2a1e`; the seeder fails closed when `disabled-extensions` cannot be read. The image consumes the session snap from the repo's `desktop-26-latest` release artifact. |
+| `canonical/ubuntu-core-desktop#105` | Seeds `myna` + `myna-parakeet`, six gadget connections, no model | Make Myna present on a fresh image without the model | Draft. The boot gate fails at the 30-minute seed timeout because store edge parakeet rev 30 downloads the model in its hook. Blocked on the parakeet release; three more connections are needed after the session release (polkit, dictation client, HUD client). |
 
 ## Verification evidence
 
@@ -121,6 +121,29 @@ verification was not a walkthrough:
 - The session shell was not registered as the polkit agent; #46
   `685d9b2` adds the app-level plug reference and pins the HUD commit.
 
+An independent maintainer review then endorsed #122 and required
+revisions to the rest. The blocking findings were fixed: the #124
+state file is outside the writable provider share with atomic
+`O_EXCL|O_NOFOLLOW` writes; #125 got a 130 s authorization budget,
+single-flight operations, a cancellation-waker drop, distinct
+installing/removing/poll states, and the real `model_not_installed`
+mapping; #126 quits the privileged HUD on disable and fixes the reuse
+race; #123 supervises `Session.Closed` and portal owner loss; #46
+fails closed when `disabled-extensions` cannot be read.
+
+A fixed-head re-run (run 3, fresh image and VM, no workarounds)
+repeated the acceptance and additionally verified: a >10 s pause
+before authenticating the polkit dialog, the state file at
+`$SNAP_COMMON/model-state.json` (0600, outside the share), disabling
+the extension quits the renderer in 0.182 s, and re-enabling
+relaunches it. One intermittent portal startup race was observed on
+the first reboot (`xdg-desktop-portal` used `gtk.portal` before the
+GNOME backend; the second reboot was fine); the persisted
+`model-state.json` also keeps the old `unasserted_snap` error after
+the out-of-band install while the live card is ready. Neither is a
+Myna code regression; the portal ordering issue is tracked for the
+session.
+
 ## What is needed from the release owner
 
 1. Review and merge the Myna PRs and the session PR, in this order:
@@ -138,10 +161,11 @@ verification was not a walkthrough:
    their review process" failure), or confirm whether the new `polkit`
    plug needs a manual review. The `latest/edge/model-first-run`
    channel exists but is stale (rev 95, before the RPC/polkit).
-4. After #46 lands and the session snap is released, add the two final
+4. After #46 lands and the session snap is released, add the three final
    gadget connections to #105:
-   `ubuntu-desktop-session:dbus-myna-dictation-client` -> `myna:dictation`
-   and `myna-parakeet:polkit` -> `system:polkit`. Then re-run #105's checks.
+   `ubuntu-desktop-session:dbus-myna-dictation-client` -> `myna:dictation`,
+   `ubuntu-desktop-session:dbus-myna-hud-client` -> `myna:hud`, and
+   `myna-parakeet:polkit` -> `system:polkit`. Then re-run #105's checks.
 5. The snapd notification follow-up (`desktop.go` peer rules) is still
    needed for the daemon's notification fallback, but it does not block
    dictation: the extension's registration suppresses the fallback
@@ -162,7 +186,13 @@ verification was not a walkthrough:
   which is why the demo simulates that transport; an asserted install
   outside hooks is proven, leaving only the store release.
 - The e2e matrix fails on main's head too, so those red checks are
-  pre-existing; #125's three non-e2e failures are fixed at `116e55de`.
+  pre-existing; #125's non-e2e checks are green at `ffc1427a`.
+- An intermittent session portal startup race can leave
+  `GlobalShortcuts` unavailable until the portal frontend restarts
+  (observed once, not on the second reboot); a session ordering issue,
+  not Myna. The persisted model state can keep a stale
+  `unasserted_snap` error after an out-of-band component install while
+  the live card is ready (cosmetic).
 - Notifications from `snap.myna.*` remain AppArmor-denied until the
   snapd `desktop.go` fix; the HUD path works without them.
 - The session PR pins a moving project; the image's myna snap must be
