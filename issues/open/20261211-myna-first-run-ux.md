@@ -803,7 +803,17 @@ The integration branch was rebuilt from the five fixed heads at
   when a client activates it before gnome-session publishes the
   desktop value. Six reboots verified, the daemon binds ~6-8 s after
   start with no portal restart, and the session CI is green; the Myna
-  daemon already retried `UnknownMethod` correctly.
+  daemon already retried `UnknownMethod` correctly. Merged into
+  `desktop/26` as `955f50d3`; session #46 merged as `56c120d1`, so the
+  `desktop-26-latest` artifact now carries the extension, the polkit
+  agent, the dictation/HUD plugs and the portal pin.
+- Session #43 (PipeWire host runtime socket, by another author) is
+  **not merged**: its four coordinated dependencies
+  (`ubuntu-core-desktop-snapd#47`, `pipewire-snap#14`,
+  `core-base-desktop#96`, `ubuntu-desktop-a11y#2`) are still open, and
+  merging it alone would point the session at a host PulseAudio socket
+  the current snaps do not provide. Merge it later with a rebase merge
+  (preserve the author) once those land.
 - Remaining cosmetic: the persisted `model-state.json` keeps the old
   `unasserted_snap` error after the out-of-band install while the
   live card is ready.

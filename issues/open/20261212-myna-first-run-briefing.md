@@ -48,8 +48,8 @@ from the field being dictated into.
 | `canonical/myna#124` | Provider model RPC, polkit authorisation, no-model server startup, polkit reply fix | Let the backend install/remove its own components on request, with a real prompt | Open, mergeable, head `e0ec8135`. Review fix: state file outside the writable share with `O_EXCL|O_NOFOLLOW` writes, `provider.env` hardened, disconnect during authorization. Build jobs fail only at the store upload queue; the `polkit` plug may need store review. Contract doc is the dependency for #125. |
 | `canonical/myna#125` | Confined Settings app, model card, `settings.desktop`, `ModelAbsent` for the HUD | Give the user a GUI to see and install the model | Open, mergeable, head `ffc1427a`; depends on #124's contract. Review fixes: 130 s auth budget, single-flight operations, waker drop, distinct installing/removing/poll states, `ModelAbsent` from `model_not_installed`; non-e2e CI green. |
 | `canonical/myna#126` | Extension starts the renderer through snapd's privileged desktop launcher; hidden `hud.desktop` | `snap run` from the confined shell dies on the inherited seccomp filter | Open, mergeable, head `dcae2a1e`. Disabling the extension quits the privileged HUD; the launch-guard reuse race is fixed. e2e matrix red; build jobs fail only at the store upload queue. Paired with #46, which pins `dcae2a1e`. |
-| `canonical/ubuntu-desktop-session-snap#46` | Ship/enable the `myna-shell` extension, make the shell the polkit agent, add the dictation- and HUD-client plugs | No layer-shell; the HUD needs a host; auth needs an agent | Open, head `0d8e2a27`; `snap` CI green. Pins #126 `dcae2a1e`; the seeder fails closed when `disabled-extensions` cannot be read. The image consumes the session snap from the repo's `desktop-26-latest` release artifact. |
-| `canonical/ubuntu-desktop-session-snap#47` | Pin `XDG_CURRENT_DESKTOP=ubuntu:GNOME` for the portal frontend | The frontend can be activated before `gnome-session` publishes the desktop value and lock in `gtk.portal` (no `GlobalShortcuts`) | Open, head `b02f2b5d`; `snap` CI green; six reboots verified. Not Myna-specific, so a separate PR; the image needs the session snap with #46 + #47. |
+| `canonical/ubuntu-desktop-session-snap#46` | Ship/enable the `myna-shell` extension, make the shell the polkit agent, add the dictation- and HUD-client plugs | No layer-shell; the HUD needs a host; auth needs an agent | **Merged** into `desktop/26` as `56c120d1`. Pins #126 `dcae2a1e`; the seeder fails closed when `disabled-extensions` cannot be read. The image consumes the session snap from the repo's `desktop-26-latest` release artifact. |
+| `canonical/ubuntu-desktop-session-snap#47` | Pin `XDG_CURRENT_DESKTOP=ubuntu:GNOME` for the portal frontend | The frontend can be activated before `gnome-session` publishes the desktop value and lock in `gtk.portal` (no `GlobalShortcuts`) | **Merged** into `desktop/26` as `955f50d3` (rebased onto #46); six reboots verified. The `desktop-26-latest` artifact now includes both. |
 | `canonical/ubuntu-core-desktop#105` | Seeds `myna` + `myna-parakeet`, six gadget connections, no model | Make Myna present on a fresh image without the model | Draft. The boot gate fails at the 30-minute seed timeout because store edge parakeet rev 30 downloads the model in its hook. Blocked on the parakeet release; three more connections are needed after the session release (polkit, dictation client, HUD client). |
 
 ## Verification evidence
@@ -149,9 +149,9 @@ card is ready (cosmetic).
 
 ## What is needed from the release owner
 
-1. Review and merge the Myna PRs and the session PRs, in this order:
-   #124 (contract), #122/#123 (rebase one; same `snapcraft.yaml`), #125
-   (its CI fixups are in), #126, then #46 and #47.
+1. Review and merge the Myna PRs, in this order: #124 (contract),
+   #122/#123 (rebase one; same `snapcraft.yaml`), #125 (its CI fixups
+   are in), #126. Session #46 and #47 are already merged.
 2. Release `myna` and `myna-parakeet` edge revisions from the merged
    branches. The myna revision must include #122/#123/#125/#126 (hidden
    `hud.desktop`, Settings, portal); store rev 45's HUD exits against
@@ -164,8 +164,8 @@ card is ready (cosmetic).
    their review process" failure), or confirm whether the new `polkit`
    plug needs a manual review. The `latest/edge/model-first-run`
    channel exists but is stale (rev 95, before the RPC/polkit).
-4. After #46/#47 land and the session snap is released, add the three final
-   gadget connections to #105:
+4. The session artifact now includes #46/#47; after the parakeet release,
+   add the three final gadget connections to #105:
    `ubuntu-desktop-session:dbus-myna-dictation-client` -> `myna:dictation`,
    `ubuntu-desktop-session:dbus-myna-hud-client` -> `myna:hud`, and
    `myna-parakeet:polkit` -> `system:polkit`. Then re-run #105's checks.
