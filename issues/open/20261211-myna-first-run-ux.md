@@ -1026,9 +1026,10 @@ resolved. Full offline server suite: 2725 passed, 19 skipped; confined
 extension GJS tests, e2e tools, i18n, shellcheck and snap packaging
 tests pass. A fresh E2E workflow was dispatched on `myna-review-stack`
 after cancelling the stale queued run. Live VM verification of real
-confined polkitd and real GNOME portal behavior is recorded above; the
-Core Desktop smoke forces control activation, so it does not exercise
-the portal itself.
+confined polkitd and real GNOME portal behavior is recorded above; at
+the time of that verification the Core Desktop smoke still forced
+control activation, so it did not exercise the portal itself (fixed in
+`99cb2083` below).
 
 Live Core Desktop VM verification (2026-12-15):
 
@@ -1052,3 +1053,28 @@ Live Core Desktop VM verification (2026-12-15):
   `gnome-control-center-global-shortcuts-provider`, which has no cancel
   interface). Clicking Add on the orphan stores the shortcut and the next
   Toggle adopts it silently. Evidence posted on PR #123.
+
+### PR follow-ups (2026-12-15, later)
+
+quine00 asked for two more changes after the overnight rebase:
+
+- #123 (`99cb2083`): dropped the `MYNA_ACTIVATION=control` drop-in from
+  `e2e-tests/core-desktop/in-vm.sh`, keeping the Core Desktop lane on
+  the portal default. The smoke waits for the shortcuts provider's
+  `BindShortcuts` call, accepts the first-use "Add Keyboard Shortcuts"
+  dialog with its `Alt+A` mnemonic over QMP (`vm.sh key alt a`), then
+  waits for the confirmed marker and `Activation=portal` before
+  dictating. Classic suites still force control. Verified on a fresh
+  Core Desktop VM: the first Toggle opened one dialog, `Alt+A` bound the
+  shortcut, wrote the `0700`/`0600` marker and published `portal`.
+  Replied on the PR.
+- #125 (`8c24cb03`): rebased onto current main after conflicts with the
+  overnight rebase. Resolved the generated `myna-config.pot` conflict,
+  regenerated the templates and moved the i18n regeneration commit to
+  the end (`dev/i18n.sh --check` passes); `cargo test -p myna-config
+  --features confined` passes. Force-pushed with lease.
+
+Current PR heads: #122 `118a708b`, #123 `99cb2083`, #124 `4f77221f`
+(including the raced polkit connect/shutdown gate fix), #125 `8c24cb03`,
+#126 `f0ec73ee`, image #105 `bbb96522`; all open and mergeable. The
+Core Desktop lane now exercises the portal path itself.
