@@ -976,3 +976,79 @@ branches and verified on a local image. It is not pushed yet.
   first-run setup flow in the confined Myna Settings, plus the
   context/formatting/correction layer that closes the gap to the
   Android experience.
+
+## Review follow-up (2026-12-15)
+
+quine00 reviewed the open Myna PRs after main gained the CI publish fix
+and the Core Desktop smoke job. The five Myna PRs are rebased on main
+`5b7ba1d6` and their PR descriptions updated:
+
+- #122 (`d0d78507`): rebased, parakeet hook/model docs and tests fixed,
+  store suites skip the explicit model install, 460 server tests and
+  shellcheck pass.
+- #123 (`dc33d037`): rebased; portal binds lazily on first `Toggle`,
+  startup quietly reattaches via `ListShortcuts`, pending
+  `Request`/`Session` close on shutdown (6 s budget), early-Toggle race
+  fixed, store/upgrade e2e forced to control activation; cargo tests,
+  clippy, fmt, shellcheck and 180 e2e-runner tests pass.
+- #124 (`fbcdc369`): rebased and review blockers fixed: async
+  cancellable polkit check off the default executor, global single
+  in-flight prompt plus per-peer busy before authorization, server
+  shutdown cancels pending authorization, real `peer_connected` on
+  asyncio TransportSocket, start-time snapshot at connection acceptance,
+  int32 uid variant, no pre-auth state writes, residual-risk/flow docs.
+  One follow-up cleanup race is being fixed (connect task completing
+  during timeout/cancel, shutdown request race).
+- #125 (`a9832161`): rebased with templates regenerated; confined model
+  card stale-poll race and placement bug fixed; docs/AGENTS scoped;
+  confined CLI rejects bad args; confined/core tests and i18n check
+  pass.
+- #126 (`79e5994b`): clean rebase; corrected commit message; extension
+  tests pass.
+- Image PR #105 (`bbb96522`): added the three final gadget connections
+  (`dbus-myna-dictation-client -> myna:dictation`,
+  `dbus-myna-hud-client -> myna:hud`,
+  `myna-parakeet:polkit -> system:polkit`), nine Myna edges total,
+  gadget patch validated idempotent; PR body updated. Boot gate remains
+  blocked on the edge parakeet release.
+
+Issue #50 (accessibility-provider third-party reader) is out of scope
+for the Myna stack; the one-reader pin remains tracked separately by
+`20261117-third-party-reader-snap.md`.
+
+### Combined stack verification (2026-12-15)
+
+The five Myna branches were rebased onto main `62f665ce` and merged
+into local integration branch `integration-stack2` (pushed as
+`myna-review-stack` at `f7eec74c`) with one README-only conflict
+resolved. Full offline server suite: 2725 passed, 19 skipped; confined
+`myna-config` suite: 1179 passed; desktop/orchestrator/core tests,
+extension GJS tests, e2e tools, i18n, shellcheck and snap packaging
+tests pass. A fresh E2E workflow was dispatched on `myna-review-stack`
+after cancelling the stale queued run. Live VM verification of real
+confined polkitd and real GNOME portal behavior is recorded above; the
+Core Desktop smoke forces control activation, so it does not exercise
+the portal itself.
+
+Live Core Desktop VM verification (2026-12-15):
+
+- #124 confined polkit PASS: policy installed and listed by `pkaction`;
+  real `CheckAuthorization` captured with `unix-process` pid uint32,
+  start-time uint64 from `/proc` in the snap, uid int32; start time
+  matched polkitd's log; rule-allowed install reached real `snapctl`
+  (`unasserted_snap` on sideload), state in `$SNAP_COMMON` mode 0600;
+  real GNOME auth prompt accepted, dismissal returned `cancelled`, and
+  server shutdown while pending sent `CancelCheckAuthorization`, closed
+  the prompt and left state unchanged. Evidence posted on PR #124.
+- #123 portal (follow-up verified on a fresh Core Desktop VM with a myna
+  snap built from the stack, no control override): no dialog at login;
+  first Toggle opens exactly one dialog; Add creates the `0700`/`0600`
+  confirmed marker and Super+T works; daemon restart and reboot restore
+  quietly at startup with one `BindShortcuts`, no dialog, and Super+T
+  works immediately without a Toggle; restart while a dialog is pending
+  leaves the new daemon quiet with no second dialog, while the old GNOME
+  dialog remains open as a documented upstream limitation (portal-gnome
+  50.0 returns success for `Request.Close`; the visible dialog belongs to
+  `gnome-control-center-global-shortcuts-provider`, which has no cancel
+  interface). Clicking Add on the orphan stores the shortcut and the next
+  Toggle adopts it silently. Evidence posted on PR #123.
