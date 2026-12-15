@@ -1078,3 +1078,32 @@ Current PR heads: #122 `118a708b`, #123 `99cb2083`, #124 `4f77221f`
 (including the raced polkit connect/shutdown gate fix), #125 `8c24cb03`,
 #126 `f0ec73ee`, image #105 `bbb96522`; all open and mergeable. The
 Core Desktop lane now exercises the portal path itself.
+
+### Explicit setup gating (2026-12-15)
+
+quine00 found that the first dictation opened the shortcut dialog in the
+middle of the utterance, cutting the text, and that restarting the daemon
+while the dialog was open let the next Toggle stack another dialog. The
+daemon no longer binds the shortcut from a Toggle; setup is explicit and
+gates dictation:
+
+- #123 `48900753`: added the `RequestShortcut` D-Bus method and the `Setup`
+  property (`model_ready`, `shortcut`, `complete`). The daemon tracks the
+  portal shortcut status (`unbound`/`pending`/`bound`/`declined`/
+  `unavailable`), polls the provider model state through `models.list`, and
+  drops a Toggle through the `Poke` gate before setup completes, without
+  capture or a dialog. The Core Desktop smoke verifies the gated Toggle
+  and calls `RequestShortcut` for the first-use dialog.
+- #125 `23095ae8`: the confined Settings shortcut row is no longer
+  read-only; it shows the daemon's setup state and offers **Set Up
+  Shortcut** backed by `RequestShortcut`. Set Up Dictation drives the
+  model and shortcut setup steps, and the `myna-config.pot` template is
+  refreshed.
+
+Verified on a fresh Core Desktop VM with a myna snap built from the
+integrated stack: before setup the Setup property was `model_ready=true`,
+`shortcut=unbound`, `complete=false` and Toggle logged "dictation blocked"
+with no dialog; clicking Set Up Shortcut in Myna Settings opened one
+"Add Keyboard Shortcuts" dialog, Add changed Setup to `bound`/`complete`,
+and the row updated to "Super+T is set up"; closing and resetting the
+marker/dconf returned the fresh unbound state.
