@@ -130,15 +130,17 @@ needs its own report/link.
 
 ## Fix
 
-- Upstream gjs MR !1155 (opened 2026-12-14): in the
-  `low-memory-warning` handler, attach a one-shot idle `GSource` to the
+- Upstream gjs MR !1155 (opened 2026-12-14, updated 2026-12-15): in the
+  `low-memory-warning` handler, attach an idle `GSource` to the
   thread-default main context captured at construction, and run
-  `JS::PrepareForFullGC` + `JS::NonIncrementalGC` there. The idle holds
-  only a `GWeakRef`, so pending work cannot keep the context (or its JS
-  heap) alive; no coalescing, since the backend throttles each level to
-  one emission per 15 s. Do **not** use
-  `g_main_context_invoke_full(NULL, ...)`, which runs inline when the
-  default context is unowned.
+  `JS::PrepareForFullGC` + `JS::NonIncrementalGC` there. Pending warnings
+  coalesce into one source (keeping the highest level), guarded by a mutex
+  because the signal may arrive on any thread; `dispose()` destroys the
+  source before JS teardown, so it holds no context reference. Do **not**
+  use `g_main_context_invoke_full(NULL, ...)`, which runs inline when the
+  default context is unowned, or `g_idle_add_once()`, which always
+  attaches to the global default context and misses private
+  thread-default contexts.
 - The downstream interim patch (attached source on the captured
   context, coalesced, strong reference) ships in `gnome-desktop-runtime`
   as a pinned from-source part (gjs 1.88.0-1), verified on amd64 first
@@ -170,6 +172,16 @@ needs its own report/link.
   15 s). The ~10 s floor is the poll backend's interval
   (`G_MEMORY_MONITOR_PSI_DEFAULT_SEC`), not allocation speed, so the
   test emits the warning from a non-owner thread instead.
+- Upstream MR !1155 review update (2026-12-15): after ptomato said the
+  weak-ref version was too complex and suggested `g_idle_add_once()`, the
+  commit (7fc726ea) was simplified to one pending source owned and
+  cancelled by `GjsContextPrivate`; the reply is note 2966694. Temporarily
+  switching to `g_idle_add_once()` makes the private-context test fail
+  (`low_memory_count` stays 0 because the idle is attached to the global
+  default context), so the test distinguishes the two approaches.
+  Local C API tests pass (92 + 156 subtests); the full local meson run is
+  77/85 with only the 8 display-dependent GTK tests failing headless. CI
+  pipeline 1165934 succeeds (including clang-tidy).
 
 ## Merged fix and gate verification (2026-12-11)
 
@@ -196,11 +208,14 @@ needs its own report/link.
   provd-path bug:
   `20261211-first-session-registration-provd-path.md`. That failure
   has no core and is not this crash.
-- Upstream follow-up: gjs MR !1155 was opened on 2026-12-14
-  (AI-assisted, reviewed before posting) and the maintainer's questions
-  were answered in note 2965441; the earlier reference branch is
-  superseded. GLib's inline emission is noted there too. LP #2172586 is
-  a different signature and needs its own report/link.
+- Upstream follow-up: gjs MR !1155 was opened on 2026-12-14 (AI-assisted,
+  reviewed before posting). ptomato's first questions were answered in
+  note 2965441; after review note 2966503 the MR was simplified to drop
+  the weak ref and cancel one pending source in `dispose()`, and note
+  2966694 answers the context/`g_idle_add_once()` question. The earlier
+  reference branch is superseded. GLib's inline emission is noted there
+  too. LP #2172586 is a different signature and needs its own
+  report/link.
 
 ## Remaining questions
 
@@ -213,21 +228,26 @@ needs its own report/link.
 
 ## Status
 
-WAITING 2026-12-14 (downstream fix shipped; upstream MR open). The
-patched gjs ships in the production `gnome-desktop-runtime` snap and
-the strict arm64 gate passes with no coredumps or SIGSEGV. Filed
-upstream gjs issue #767 and Launchpad bug #2191714; gjs MR !1155 is open
-for review, and note 2965441 answers the maintainer's questions.
-Waiting for the upstream gjs fix or an Ubuntu SRU; move back to done/
-when that lands.
+WAITING 2026-12-15 (downstream fix shipped; upstream MR updated and CI
+passing). The patched gjs ships in the production
+`gnome-desktop-runtime` snap and the strict arm64 gate passes with no
+coredumps or SIGSEGV. Filed upstream gjs issue #767 and Launchpad bug
+#2191714; gjs MR !1155 is open for review after the simplification to
+cancel the pending source in `dispose()`. Note 2966694 answers the
+review feedback and CI pipeline 1165934 passes. Waiting for the upstream
+gjs fix or an Ubuntu SRU; move back to done/ when that lands.
 
 ## Public reports
 
 - Launchpad (Ubuntu gjs): https://bugs.launchpad.net/bugs/2191714
 - Upstream gjs issue: https://gitlab.gnome.org/GNOME/gjs/-/work_items/767
-- Upstream MR (open, 2026-12-14):
+- Upstream MR (open, updated 2026-12-15):
   https://gitlab.gnome.org/GNOME/gjs/-/merge_requests/1155
-- Reply answering the maintainer's questions (note 2965441):
+- Earlier reply to maintainer's questions (note 2965441):
   https://gitlab.gnome.org/GNOME/gjs/-/work_items/767#note_2965441
+- Review feedback on the first MR version (note 2966503):
+  https://gitlab.gnome.org/GNOME/gjs/-/work_items/767#note_2966503
+- Reply after the simplification (note 2966694):
+  https://gitlab.gnome.org/GNOME/gjs/-/work_items/767#note_2966694
 - Superseded reference branch (AI-generated, no human review):
   https://github.com/chris-bainbridge/gjs/tree/ai-assisted/low-memory-gc
