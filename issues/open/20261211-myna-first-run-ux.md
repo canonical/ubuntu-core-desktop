@@ -1132,3 +1132,21 @@ Verified:
   both the deb shortcut's D-Bus `Toggle` command and `snap run myna.toggle`
   logged `ctrl: press: starting utterance` with no blocked message and no
   portal dialog.
+
+### Rebased on main (2026-12-16)
+
+Both PRs conflicted with main `d6bd3240`:
+
+- #123 rebased onto main as `57c51361` (from `18fae144`). Resolved conflicts
+  in `snapcraft.yaml` (kept the `desktop` and `notifications` plugs),
+  `e2e-tests/core-desktop/in-vm.sh` (kept main's notification helpers and
+  the branch's portal steps; dropped the old `control_activation` drop-in)
+  and docs. `cargo test -p myna-desktop --lib --bin myna-desktop`,
+  `cargo test -p myna-desktop --test portal`, clippy, rustfmt, shellcheck
+  and `dev/i18n.sh --check` pass. Force-pushed with lease.
+- #125 rebased onto main as `c6a67602` (from `dd1d2b61`). Resolved the
+  generated `myna-config.pot` conflicts and refreshed the template after
+  the rebase; `cargo test -p myna-config --features confined` and
+  `dev/i18n.sh --check` pass. Force-pushed with lease.
+
+Both PRs are mergeable again. Replied to quine00 on #123 and #125.
