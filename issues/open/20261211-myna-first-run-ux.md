@@ -1184,3 +1184,8 @@ connections (138 before), including the new edge. Replied to the review
 thread. `myna` latest/edge is still rev 45 (Nov 18), before the plug
 landed, so fresh-image verification needs a newer edge revision containing
 the notifications plug.
+
+Also replied to quine00's earlier comment (7716587202): the three
+connections it asked for (`dbus-myna-dictation-client`, `dbus-myna-hud-client`,
+`myna-parakeet:polkit`) landed in `bbb9652`, are in the current PR head
+`51a4da0`, and are emitted by the gadget patch validation.
