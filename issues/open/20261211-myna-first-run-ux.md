@@ -1107,3 +1107,28 @@ with no dialog; clicking Set Up Shortcut in Myna Settings opened one
 "Add Keyboard Shortcuts" dialog, Add changed Setup to `bound`/`complete`,
 and the row updated to "Super+T is set up"; closing and resetting the
 marker/dconf returned the fresh unbound state.
+
+### Setup gate dropped (2026-12-16)
+
+quine00 found that the setup gate regressed classic Ubuntu and desktops
+without GlobalShortcuts: the deb's Settings writes a desktop custom
+shortcut that sends `Toggle` / `myna.toggle`, while only the confined
+Settings calls `RequestShortcut`, so the gate dropped every press.
+
+- #123 `18fae144`: dropped the Toggle gate. `Toggle` and `myna.toggle`
+  always dictate; explicit `RequestShortcut` and the `Setup` property stay
+  for Myna Settings on Core Desktop. A missing model still reports the
+  backend error. Core Desktop smoke and docs updated.
+- #125 `dd1d2b61`: removed the gated wording from the confined Settings
+  docs and snap README.
+
+Verified:
+- Core Desktop VM with the new myna snap: fresh unbound state showed
+  `model_ready=true, shortcut=unbound, complete=false`; opening Myna
+  Settings and clicking Set Up Shortcut opened the dialog, Add marked
+  `shortcut=bound, complete=true`, and Super+T produced a portal press.
+  Toggle before setup no longer logs "dictation blocked" or opens a dialog.
+- Classic Ubuntu 26.04 VM with the new snap: no portal marker existed;
+  both the deb shortcut's D-Bus `Toggle` command and `snap run myna.toggle`
+  logged `ctrl: press: starting utterance` with no blocked message and no
+  portal dialog.
