@@ -16,6 +16,15 @@ on:
 permissions:
   contents: write
 
+# Rolling releases must never be published by two runs at once. Newer
+# pushes queue behind the running build (GitHub keeps only the newest
+# pending run) and publish after it, so the final state is always the
+# newest commit. cancel-in-progress stays false: cancelling mid-publish
+# can leave a release half-updated.
+concurrency:
+  group: build-image-kde-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   image:
     # 26.04 on purpose: matches build-image.yaml (GNOME) - on the 24.04
@@ -48,9 +57,9 @@ jobs:
                         chris-bainbridge/kf6-core26 \
                         chris-bainbridge/plasma-core-desktop \
                         chris-bainbridge/plasma-desktop-session; do
-              gh release view desktop-26-latest -R "$repo" >/dev/null 2>&1 || ok=0
+              ci/gh-retry.sh release view desktop-26-latest -R "$repo" >/dev/null 2>&1 || ok=0
             done
-            gh release view desktop-26-latest -R canonical/core-base-desktop >/dev/null 2>&1 || ok=0
+            ci/gh-retry.sh release view desktop-26-latest -R canonical/core-base-desktop >/dev/null 2>&1 || ok=0
             [ "$ok" = 1 ] && break
             echo "snap releases not all present yet; waiting ($i/15)"
             sleep 120
@@ -67,13 +76,13 @@ jobs:
             repo=$(printf '%s' "$spec" | cut -d: -f1)
             asset=$(printf '%s' "$spec" | cut -d: -f2)
             local_name=$(printf '%s' "$spec" | cut -d: -f3)
-            gh release download desktop-26-latest -R "$repo" -p "$asset" \
+            ci/gh-retry.sh release download desktop-26-latest -R "$repo" -p "$asset" \
               -O "snaps/$local_name" --clobber
           done
           # Desktop-variant core26-desktop base, built by
           # canonical/core-base-desktop's build-snap-variant workflow on
           # desktop/26.
-          gh release download desktop-26-latest -R canonical/core-base-desktop \
+          ci/gh-retry.sh release download desktop-26-latest -R canonical/core-base-desktop \
             -p core26-desktop.snap -O snaps/core26-desktop-variant.snap --clobber
           ls -la snaps/
 
@@ -534,7 +543,7 @@ jobs:
           retention-days: 14
 
       - name: Publish rolling release
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/desktop/26'
         env:
           GH_TOKEN: ${{ github.token }}
           ASSETS: ${{ steps.package.outputs.assets }}
@@ -561,26 +570,21 @@ jobs:
             done
           } > manifest.txt
 
-          gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$tag" -R "$GITHUB_REPOSITORY" --latest=false \
+          ci/gh-retry.sh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || ci/gh-retry.sh release create "$tag" -R "$GITHUB_REPOSITORY" --latest=false \
                  --title "Ubuntu Core Desktop 26 KDE (dangerous)" \
                  --notes "Rolling developer preview (KDE); replaced by every green build."
           mapfile -t assets < <(printf '%s\n' "$ASSETS")
-          gh release upload "$tag" "${assets[@]}" manifest.txt \
-            -R "$GITHUB_REPOSITORY" --clobber
-          # Drop the old raw-zstd assets only after the qcow2 parts are in
-          # place. Older KDE builds used .part00/.part01 suffixes as well
-          # as the unsplit .img.zst, so match the whole family.
-          while read -r name; do
-            case "$name" in
-              ubuntu-core-desktop-kde.img.zst*)
-                gh release delete-asset "$tag" "$name" \
-                  -R "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
-                ;;
-            esac
-          done < <(gh release view "$tag" -R "$GITHUB_REPOSITORY" \
-                     --json assets --jq '.assets[].name')
-          gh release edit "$tag" -R "$GITHUB_REPOSITORY" --latest=false \
+          # publish-release.sh prunes stale qcow2 parts and the old
+          # raw-zstd assets (including the older .part00/.part01 names),
+          # removes old metadata first, uploads metadata last and verifies
+          # remote size/digest.
+          ci/publish-release.sh --repo "$GITHUB_REPOSITORY" --tag "$tag" \
+            --metadata SHA256SUMS --metadata manifest.txt \
+            --prune 'ubuntu-core-desktop-kde.qcow2.part*' \
+            --prune 'ubuntu-core-desktop-kde.img.zst*' \
+            -- "${assets[@]}" manifest.txt
+          ci/gh-retry.sh release edit "$tag" -R "$GITHUB_REPOSITORY" --latest=false \
             --title "Ubuntu Core Desktop 26 KDE (dangerous) - ${day}" \
             --notes "Rolling developer preview, replaced by every green build on desktop/26. Preseeded: snapd seeding runs at image build time, so first boot skips the profile-compilation phase. Signed with an individual's registered test key; snaps are unasserted and can never be refreshed. No credentials are baked in: first boot runs the plasma-setup first-boot wizard (the KDE equivalent of GNOME's ubuntu-desktop-init) to create the user account. See manifest.txt for the source commit and the snap versions in this image. The VM image is an uncompressed qcow2 split into <2 GiB parts: reassemble with \`cat ubuntu-core-desktop-kde.qcow2.part* > ubuntu-core-desktop-kde.qcow2\`, verify with \`sha256sum -c SHA256SUMS\`, then boot the qcow2 per docs/building-kde.md. The same release carries the KDE installer ISO in parts; see INSTALLER-README.txt."
 
@@ -675,8 +679,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release upload kde-latest \
-            ubuntu-core-desktop-kde-installer-amd64.iso.part* \
-            installer-SHA256SUMS INSTALLER-README.txt \
-            -R "$GITHUB_REPOSITORY" --clobber
+          ci/publish-release.sh --repo "$GITHUB_REPOSITORY" --tag kde-latest \
+            --verify-commit "$GITHUB_SHA" \
+            --metadata installer-SHA256SUMS --metadata INSTALLER-README.txt \
+            --prune 'ubuntu-core-desktop-kde-installer-amd64.iso.part*' \
+            -- ubuntu-core-desktop-kde-installer-amd64.iso.part* \
+               installer-SHA256SUMS INSTALLER-README.txt
 

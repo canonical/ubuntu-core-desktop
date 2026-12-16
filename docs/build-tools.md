@@ -503,6 +503,23 @@ base instance in that state — snapcraft reuses it.
   gnome-YYYYMMDD/kde-YYYYMMDD releases + tags older than 14 days)
   — GitHub release assets never expire on their own, and daily
   ~2-4GiB images accumulate forever without this.
+- Rolling release publishing is serialized and retried:
+  - Both image workflows set workflow-level `concurrency` keyed by
+    workflow + ref with `cancel-in-progress: false`. Newer pushes queue
+    behind the running build (GitHub keeps only the newest pending run)
+    and publish last. Do not enable cancel-in-progress: cancelling
+    mid-publish can leave a release half-updated.
+  - Publish through `ci/publish-release.sh`, never raw
+    `gh release upload --clobber`. The helper retries transient GitHub
+    errors (`ci/gh-retry.sh`: 5xx, 429, network), removes old metadata
+    before replacing parts, uploads metadata last, prunes stale parts
+    via `--prune`, and verifies remote size + SHA-256 digest. The
+    installer publish also requires the release's `manifest.txt` to
+    name the current commit.
+  - `--clobber` deletes an old asset before uploading its replacement.
+    On 2026-12-16 overlapping runs clobbered each other (404 uploading
+    part02) and a 502 while deleting left kde-latest with no installer
+    assets. Wrap other `gh` calls with `ci/gh-retry.sh`.
 - Workflow logs are NOT downloadable while a job is still live
   (404); a cancelled run keeps its already-completed steps' logs.
   Structure multi-step debug workflows so each diagnostic is its

@@ -16,6 +16,15 @@ on:
 permissions:
   contents: write
 
+# Rolling releases must never be published by two runs at once. Newer
+# pushes queue behind the running build (GitHub keeps only the newest
+# pending run) and publish after it, so the final state is always the
+# newest commit. cancel-in-progress stays false: cancelling mid-publish
+# can leave a release half-updated.
+concurrency:
+  group: build-image-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   image:
     # 26.04 on purpose: every locally-proven build of this image runs on
@@ -53,9 +62,9 @@ jobs:
                         canonical/geoclue-snap \
                         canonical/ubuntu-desktop-a11y \
                         chris-bainbridge/ubuntu-desktop-provision; do
-              gh release view desktop-26-latest -R "$repo" >/dev/null 2>&1 || ok=0
+              ci/gh-retry.sh release view desktop-26-latest -R "$repo" >/dev/null 2>&1 || ok=0
             done
-            gh release view desktop-26-latest -R canonical/core-base-desktop >/dev/null 2>&1 || ok=0
+            ci/gh-retry.sh release view desktop-26-latest -R canonical/core-base-desktop >/dev/null 2>&1 || ok=0
             [ "$ok" = 1 ] && break
             echo "snap releases not all present yet; waiting ($i/15)"
             sleep 120
@@ -78,7 +87,7 @@ jobs:
             repo=$(printf '%s' "$spec" | cut -d: -f1)
             asset=$(printf '%s' "$spec" | cut -d: -f2)
             local_name=$(printf '%s' "$spec" | cut -d: -f3)
-            gh release download desktop-26-latest -R "$repo" -p "$asset" \
+            ci/gh-retry.sh release download desktop-26-latest -R "$repo" -p "$asset" \
               -O "snaps/$local_name" --clobber
           done
           # Desktop-variant core26-desktop base, built by
@@ -87,7 +96,7 @@ jobs:
           # integration while AccountsService/provd/fprintd/bolt/geoclue
           # live in the provider snaps above (udisks2/upower stay store
           # snaps from the model).
-          gh release download desktop-26-latest -R canonical/core-base-desktop \
+          ci/gh-retry.sh release download desktop-26-latest -R canonical/core-base-desktop \
             -p core26-desktop.snap -O snaps/core26-desktop-variant.snap --clobber
           ls -la snaps/
 
@@ -562,10 +571,10 @@ jobs:
           # Provenance lands in manifest.txt instead of in an archive of
           # old images.
           #
-          # The tag itself is never deleted: a failed build leaves the
-          # previous image published, and --clobber swaps the assets in
-          # place (a few minutes where an asset is absent mid-upload;
-          # SHA256SUMS is there to catch a partial download).
+          # The tag itself is never deleted. Publication goes through
+          # ci/publish-release.sh: it retries transient API errors,
+          # removes old metadata before replacing parts, uploads metadata
+          # last, prunes stale parts and verifies remote size/digest.
           tag=gnome-latest
           img=ubuntu-core-desktop-gnome.qcow2
           day=$(date -u +%Y%m%d)
@@ -590,17 +599,16 @@ jobs:
             done
           } > manifest.txt
 
-          gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$tag" -R "$GITHUB_REPOSITORY" --latest \
+          ci/gh-retry.sh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || ci/gh-retry.sh release create "$tag" -R "$GITHUB_REPOSITORY" --latest \
                  --title "Ubuntu Core Desktop 26 GNOME (dangerous)" \
                  --notes "Rolling developer preview; replaced by every green build."
-          gh release upload "$tag" "${parts[@]}" SHA256SUMS manifest.txt \
-            -R "$GITHUB_REPOSITORY" --clobber
-          # Drop the old raw-zstd asset only after the qcow2 parts are in
-          # place.
-          gh release delete-asset "$tag" ubuntu-core-desktop-gnome.img.zst \
-            -R "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
-          gh release edit "$tag" -R "$GITHUB_REPOSITORY" --latest \
+          ci/publish-release.sh --repo "$GITHUB_REPOSITORY" --tag "$tag" \
+            --metadata SHA256SUMS --metadata manifest.txt \
+            --prune 'ubuntu-core-desktop-gnome.qcow2.part*' \
+            --prune 'ubuntu-core-desktop-gnome.img.zst*' \
+            -- "${parts[@]}" SHA256SUMS manifest.txt
+          ci/gh-retry.sh release edit "$tag" -R "$GITHUB_REPOSITORY" --latest \
             --title "Ubuntu Core Desktop 26 GNOME (dangerous) - ${day}" \
             --notes "Rolling developer preview, replaced by every green build on desktop/26. Preseeded: snapd seeding runs at image build time, so first boot skips the profile-compilation phase. Signed with an individual's registered test key; snaps are unasserted and can never be refreshed; no credentials are baked in (first boot runs the ubuntu-desktop-init wizard). See manifest.txt for the source commit and the snap versions in this image. The VM image is an uncompressed qcow2 split into <2 GiB parts: reassemble with \`cat ubuntu-core-desktop-gnome.qcow2.part* > ubuntu-core-desktop-gnome.qcow2\`, verify with \`sha256sum -c SHA256SUMS\`, then boot the qcow2 per README.md. The same release carries the amd64 installer ISO in parts; see INSTALLER-README.txt."
 
@@ -695,10 +703,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release upload gnome-latest \
-            ubuntu-core-desktop-installer-amd64.iso.part* \
-            installer-SHA256SUMS INSTALLER-README.txt \
-            -R "$GITHUB_REPOSITORY" --clobber
+          ci/publish-release.sh --repo "$GITHUB_REPOSITORY" --tag gnome-latest \
+            --verify-commit "$GITHUB_SHA" \
+            --metadata installer-SHA256SUMS --metadata INSTALLER-README.txt \
+            --prune 'ubuntu-core-desktop-installer-amd64.iso.part*' \
+            -- ubuntu-core-desktop-installer-amd64.iso.part* \
+               installer-SHA256SUMS INSTALLER-README.txt
 
   image-arm64:
     # The arm64 counterpart of the `image` job: same flow, arm64 runner,
@@ -752,12 +762,13 @@ jobs:
             do
               repo=${spec%%:*}
               asset=${spec#*:}
-              gh release view desktop-26-latest -R "$repo" --json assets \
-                -q '.assets[].name' 2>/dev/null | grep -qx "$asset" || ok=0
+              # grep without -q reads to EOF, avoiding SIGPIPE under pipefail.
+              ci/gh-retry.sh release view desktop-26-latest -R "$repo" --json assets \
+                -q '.assets[].name' 2>/dev/null | grep -x "$asset" >/dev/null || ok=0
             done
-            gh release view desktop-26-latest -R canonical/core-base-desktop \
+            ci/gh-retry.sh release view desktop-26-latest -R canonical/core-base-desktop \
               --json assets -q '.assets[].name' 2>/dev/null \
-              | grep -qx core26-desktop-arm64.snap || ok=0
+              | grep -x core26-desktop-arm64.snap >/dev/null || ok=0
             [ "$ok" = 1 ] && break
             echo "snap assets not all present yet; waiting ($i/25)"
             sleep 120
@@ -792,13 +803,13 @@ jobs:
             repo=$(printf '%s' "$spec" | cut -d: -f1)
             asset=$(printf '%s' "$spec" | cut -d: -f2)
             local_name=$(printf '%s' "$spec" | cut -d: -f3)
-            gh release download desktop-26-latest -R "$repo" -p "$asset" \
+            ci/gh-retry.sh release download desktop-26-latest -R "$repo" -p "$asset" \
               -O "snaps/$local_name" --clobber
           done
           # Desktop-variant core26-desktop base, arm64 leg, built by
           # canonical/core-base-desktop's build-snap-variant workflow on
           # desktop/26.
-          gh release download desktop-26-latest -R canonical/core-base-desktop \
+          ci/gh-retry.sh release download desktop-26-latest -R canonical/core-base-desktop \
             -p core26-desktop-arm64.snap -O snaps/core26-desktop-variant.snap --clobber
           ls -la snaps/
 
@@ -1043,14 +1054,15 @@ jobs:
             done
           } > manifest.txt
 
-          gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$tag" -R "$GITHUB_REPOSITORY" --latest=false \
+          ci/gh-retry.sh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || ci/gh-retry.sh release create "$tag" -R "$GITHUB_REPOSITORY" --latest=false \
                  --title "Ubuntu Core Desktop 26 GNOME arm64 (dangerous)" \
                  --notes "Rolling developer preview (arm64); replaced by every green build."
-          gh release upload "$tag" "${parts[@]}" SHA256SUMS manifest.txt \
-            -R "$GITHUB_REPOSITORY" --clobber
-          gh release delete-asset "$tag" ubuntu-core-desktop-gnome-arm64.img.zst \
-            -R "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
-          gh release edit "$tag" -R "$GITHUB_REPOSITORY" --latest=false \
+          ci/publish-release.sh --repo "$GITHUB_REPOSITORY" --tag "$tag" \
+            --metadata SHA256SUMS --metadata manifest.txt \
+            --prune 'ubuntu-core-desktop-gnome-arm64.qcow2.part*' \
+            --prune 'ubuntu-core-desktop-gnome-arm64.img.zst*' \
+            -- "${parts[@]}" SHA256SUMS manifest.txt
+          ci/gh-retry.sh release edit "$tag" -R "$GITHUB_REPOSITORY" --latest=false \
             --title "Ubuntu Core Desktop 26 GNOME arm64 (dangerous) - ${day}" \
             --notes "Rolling developer preview (arm64), replaced by every green build on desktop/26. Preseeded: snapd seeding runs at image build time, so first boot skips the profile-compilation phase. Signed with an individual's registered test key; snaps are unasserted and can never be refreshed; no credentials are baked in (first boot runs the ubuntu-desktop-init wizard). See manifest.txt for the source commit and the snap versions in this image. The VM image is an uncompressed qcow2 split into <2 GiB parts: reassemble with \`cat ubuntu-core-desktop-gnome-arm64.qcow2.part* > ubuntu-core-desktop-gnome-arm64.qcow2\`, verify with \`sha256sum -c SHA256SUMS\`, then boot the qcow2. UEFI boot (shim/grub arm64); QEMU virt or an arm64 host per README.md."
