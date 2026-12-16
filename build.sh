@@ -518,21 +518,24 @@ connections.extend([
     ("firefox:desktop", f"{session}:desktop"),
     ("firefox:wayland", f"{session}:wayland"),
     ("firefox:x11", f"{session}:x11"),
-    # Myna dictation (nine connections; both snaps come from the model):
+    # Myna dictation (ten connections; both snaps come from the model):
     # the client's inference backend is the parakeet provider snap and
     # pipewire supplies audio. Core Desktop GNOME runs the HUD on
     # Wayland; the session snap now explicitly declares its desktop and
     # wayland slots and the dictation/HUD client plugs (session PRs #45
     # and #46 merged). myna:desktop needs the gadget because the
     # desktop interface's plug base declaration denies auto-connection
-    # to app-provided slots. myna:x11 is deliberately not connected for
-    # GNOME; the session's x11 slot is for X11 clients such as Firefox.
-    # The model component is not seeded: the provider installs it on
-    # request through its model RPC, authorised by polkit (not at first
-    # start).
+    # to app-provided slots; myna:notifications is a dbus plug for the
+    # session's confined notification daemon, and dbus slots are
+    # deny-auto-connection in the base declaration. myna:x11 is
+    # deliberately not connected for GNOME; the session's x11 slot is
+    # for X11 clients such as Firefox. The model component is not seeded:
+    # the provider installs it on request through its model RPC,
+    # authorised by polkit (not at first start).
     ("myna:backend", "myna-parakeet:provider"),
     ("myna:pipewire", "pipewire:pipewire"),
     ("myna:desktop", f"{session}:desktop"),
+    ("myna:notifications", f"{session}:dbus-freedesktop-notifications"),
     ("myna:wayland", f"{session}:wayland"),
     # The session shell's dictation client uses
     # com.canonical.Myna.Dictation (RegisterClient/UnregisterClient,
