@@ -1150,3 +1150,20 @@ Both PRs conflicted with main `d6bd3240`:
   `dev/i18n.sh --check` pass. Force-pushed with lease.
 
 Both PRs are mergeable again. Replied to quine00 on #123 and #125.
+
+### Remaining Myna PRs rebased (2026-12-16)
+
+#122 and #124 were still on older main bases (83 commits behind) with
+failing CI runs from the previous base:
+
+- #122 rebased onto main `d6bd3240` as `977f4b5d` (from `118a708b`).
+  Server suite: 2610 passed, 19 skipped; ruff, mypy and shellcheck pass
+  (the suite needs `SUDO_UID`/`SUDO_GID` and `SNAP_VERSION` unset in this
+  harness; otherwise the snap-packaged `uv` and the agent scope set them
+  and cause unrelated benchmarker/CLI failures). Force-pushed with lease.
+- #124 rebased onto main `d6bd3240` as `c7bd8d59` (from `4f77221f`).
+  Server suite: 2747 passed, 19 skipped; ruff, mypy and shellcheck pass.
+  Force-pushed with lease.
+
+Both are mergeable and their new CI runs are queued. All our open Myna PRs
+are now based on main `d6bd3240`.
