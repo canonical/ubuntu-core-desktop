@@ -1167,3 +1167,20 @@ failing CI runs from the previous base:
 
 Both are mergeable and their new CI runs are queued. All our open Myna PRs
 are now based on main `d6bd3240`.
+
+### PR #105 notifications gadget edge (2026-12-16)
+
+gabelluardo noted that `myna:notifications` does not auto-connect on Core
+Desktop, where `org.freedesktop.Notifications` is confined to the session
+snap's `dbus-freedesktop-notifications` slot. Added
+`("myna:notifications", f"{session}:dbus-freedesktop-notifications")` to
+`gnome_gadget_connections()` in `build.sh` as `51a4da0`, with the comment
+count updated to ten connections, and updated the PR description edge list
+and validation counts.
+
+Validated `bash -n build.sh` and the gadget patch on the real
+`snaps/pc-desktop.snap` `gadget.yaml`: valid YAML, idempotent, 139
+connections (138 before), including the new edge. Replied to the review
+thread. `myna` latest/edge is still rev 45 (Nov 18), before the plug
+landed, so fresh-image verification needs a newer edge revision containing
+the notifications plug.
