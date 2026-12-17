@@ -1,0 +1,7 @@
+ca-certificates=20260816ubuntu0.26.04.2
+libapparmor1=5.0.2-0ubuntu1~26.04.1
+locales=2.43-2ubuntu2.4
+openssl=3.5.5-1ubuntu3.7
+sudo-common=1.2ubuntu
+sudo=1.9.17p2-1ubuntu3.2
+tzdata=2026e-0ubuntu0.26.04.1

@@ -1,0 +1,43 @@
+# Minimal CLI-only Ubuntu 26.04 image for Distrobox v2 on Ubuntu Core.
+#
+# Build through tools/toolbox-image/build.sh: it supplies the host CA bundle,
+# pins the base digest/snapshot, and converts the image into a force_mask=shared
+# containers/storage image store suitable for read-only additionalimagestores.
+FROM docker.io/library/ubuntu:26.04@sha256:065aa8626841f16057b78b027b464cd59c4fac36c204c72dcbf48d66f5fa8a96
+
+ARG UBUNTU_SNAPSHOT=20261106T000000Z
+ENV DEBIAN_FRONTEND=noninteractive
+ENV LANG=en_US.UTF-8
+
+COPY packages.lock /tmp/toolbox-packages.lock
+
+RUN set -eux; \
+    cp /etc/apt/sources.list.d/ubuntu.sources /tmp/ubuntu.sources.release; \
+    sed -i \
+        -e "s|http://archive.ubuntu.com/ubuntu/|https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/|g" \
+        -e "s|http://security.ubuntu.com/ubuntu/|https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/|g" \
+        /etc/apt/sources.list.d/ubuntu.sources; \
+    apt-get -o Acquire::ForceIPv4=true \
+        -o Acquire::https::CAInfo=/run/host-ca.crt update; \
+    xargs -r apt-get -o Acquire::ForceIPv4=true \
+        -o Acquire::https::CAInfo=/run/host-ca.crt \
+        install -y --no-install-recommends \
+        < /tmp/toolbox-packages.lock; \
+    rm -f /tmp/toolbox-packages.lock; \
+    mv /tmp/ubuntu.sources.release /etc/apt/sources.list.d/ubuntu.sources; \
+    rm -f /etc/dpkg/dpkg.cfg.d/excludes; \
+    locale-gen en_US.UTF-8; \
+    update-locale LANG=en_US.UTF-8; \
+    printf '%s\n' 'LANG=en_US.UTF-8' > /etc/locale.conf; \
+    test -x /bin/true; \
+    locale -a | grep -qi '^en_US\.utf8$'; \
+    : > /.containersetupdone; \
+    rm -rf /var/lib/apt/lists/* \
+           /var/cache/apt/archives/*.deb \
+           /var/cache/apt/archives/partial/* \
+           /var/cache/ldconfig/aux-cache \
+           /var/log/apt \
+           /var/log/dpkg.log \
+           /var/log/alternatives.log \
+           /tmp/* \
+           /var/tmp/*
