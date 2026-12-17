@@ -276,6 +276,12 @@ fi
 
 echo "==> ${component}: building from ${source_dir#"${here}/"}"
 
+# Remove stale top-level build outputs before rebuilding.  Some recipes
+# produce a versioned snap and refuse to overwrite an existing file (for
+# example core-base-desktop's build-variant.sh), so leftovers from an
+# earlier build would otherwise break a rebuild after a stamp change.
+find "${source_dir}" -maxdepth 1 -type f -name '*.snap' -delete
+
 # Marker for "which .snap files did this build produce": anything older
 # than this is a leftover from an earlier run.
 marker="${snaps_dir}/.build-state/.marker-${component}"
