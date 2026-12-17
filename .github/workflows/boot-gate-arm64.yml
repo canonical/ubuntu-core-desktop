@@ -677,7 +677,8 @@ jobs:
       - name: Download snap inputs (desktop-26-latest assets, arm64)
         # Verbatim snap set of the image-arm64 job: whatever it builds
         # today, this key-variant builds with --ssh-authorized-keys
-        # added and nothing else changed.
+        # added and nothing else changed. ubuntu-toolbox-seed is
+        # amd64-only today and intentionally omitted (build.sh notes it).
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -696,6 +697,7 @@ jobs:
               canonical/boltd-snap:bolt-arm64.snap \
               canonical/geoclue-snap:geoclue-arm64.snap \
               canonical/ubuntu-desktop-a11y:ubuntu-desktop-a11y-arm64.snap \
+              canonical/distrobox-snap:distrobox-arm64.snap \
               chris-bainbridge/ubuntu-desktop-provision:ubuntu-desktop-init-arm64.snap
             do
               repo=${spec%%:*}
@@ -724,6 +726,7 @@ jobs:
             canonical/boltd-snap:bolt-arm64.snap:bolt.snap \
             canonical/geoclue-snap:geoclue-arm64.snap:geoclue.snap \
             canonical/ubuntu-desktop-a11y:ubuntu-desktop-a11y-arm64.snap:ubuntu-desktop-a11y.snap \
+            canonical/distrobox-snap:distrobox-arm64.snap:distrobox.snap \
             chris-bainbridge/ubuntu-desktop-provision:ubuntu-desktop-init-arm64.snap:ubuntu-desktop-init.snap
           do
             repo=$(printf '%s' "$spec" | cut -d: -f1)
@@ -837,6 +840,11 @@ jobs:
         # ttyAMA0 and collects the guest state instead of failing with
         # no evidence. The password is random per run and the image is
         # never published.
+        #
+        # ubuntu-toolbox-seed is amd64-only today (no arm64 payload/build
+        # yet), so it is not fetched or passed here; build.sh prints an
+        # explicit NOTE and the arm64 image still builds with distrobox's
+        # content plug left unconnected.
         run: |
           BOOTGATE_ROOT_PW="$(openssl rand -hex 16)"
           echo "BOOTGATE_ROOT_PW=$BOOTGATE_ROOT_PW" >> "$GITHUB_ENV"
@@ -859,6 +867,7 @@ jobs:
             --snap snaps/ubuntu-desktop-session.snap \
             --snap snaps/gnome-desktop-runtime.snap \
             --snap snaps/pipewire.snap \
+            --snap snaps/distrobox.snap \
             --snap snaps/ubuntu-desktop-init.snap \
             --model ci/ubuntu-core-desktop-26-arm64-amd64-dangerous.model \
             --revision "${KERNEL_NAME}:${KERNEL_REVISION}" \
@@ -1161,11 +1170,12 @@ jobs:
             failed=1
           fi
 
-          # 4. expected arm64 snap set
+          # 4. expected arm64 snap set (ubuntu-toolbox-seed is amd64-only
+          # today, so it is intentionally absent here)
           snaps="$(rsh 'snap list' || true)"
           for s in pc-desktop core26-desktop pc-kernel snapd \
                    ubuntu-desktop-session gnome-desktop-runtime \
-                   ubuntu-desktop-init pipewire; do
+                   ubuntu-desktop-init pipewire distrobox; do
             if echo "$snaps" | grep -qE "^$s +[0-9]"; then
               echo "PASS: snap $s present"
             else

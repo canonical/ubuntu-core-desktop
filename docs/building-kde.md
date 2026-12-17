@@ -122,9 +122,11 @@ run. Do not keep personal keys or other files you need to preserve inside
 
 ### Build the KDE Components from Source
 
-The KDE image needs five snaps in addition to the shared base, gadget,
-snapd and first-boot wizard: `plasma-desktop-session`, `plasma-core-desktop`
-and `kf6-core26` (all currently under the
+The KDE image needs three KDE snaps in addition to the shared base, gadget,
+snapd, first-boot wizard and Distrobox CLI environment (`distrobox-snap`
+plus the `ubuntu-toolbox-seed` content snap, shared with GNOME):
+`plasma-desktop-session`, `plasma-core-desktop` and `kf6-core26` (all
+currently under the
 [`chris-bainbridge`](https://github.com/chris-bainbridge) forks).
 
 Clone the one you are changing into `local-sources/`:
@@ -149,6 +151,8 @@ copy the results into `snaps/` under the names assembly expects:
 - `core26-desktop_*.snap` → `snaps/core26-desktop-variant.snap`
 - `pc-desktop_*.snap` → `snaps/pc-desktop.snap`
 - `snapd_*.snap` → `snaps/snapd.snap`
+- `distrobox_*.snap` → `snaps/distrobox.snap`
+- `ubuntu-toolbox-seed_*.snap` → `snaps/ubuntu-toolbox-seed.snap`
 - `ubuntu-desktop-init_*.snap` → `snaps/ubuntu-desktop-init.snap`
 - `plasma-desktop-session_*.snap` → `snaps/plasma-desktop-session.snap`
 - `plasma-core-desktop_*.snap` → `snaps/plasma-core-desktop.snap`

@@ -117,6 +117,14 @@ while IFS='|' read -r name repo tag asset local desktops branch; do
         continue
     fi
 
+    # ubuntu-toolbox-seed is amd64-only today (its payload builder and
+    # snapcraft.yaml declare amd64 only). On an arm64 host skip it with an
+    # explicit note instead of attempting an amd64-only build/download.
+    if [[ ${name} == ubuntu-toolbox-seed && $(uname -m) != x86_64 ]]; then
+        echo "NOTE: ubuntu-toolbox-seed is amd64-only; skipping on $(uname -m)" >&2
+        continue
+    fi
+
     if [[ -d ${here}/local-sources/${name} ]]; then
         force_args=()
         [[ ${force} == 1 ]] && force_args=(--force)

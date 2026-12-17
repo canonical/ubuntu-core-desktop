@@ -36,8 +36,10 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Every component publishes the desktop-variant rolling release
 # desktop-26-latest from its desktop/26 branch (the base included - it used
 # desktop-26-thin-latest until 2026-11-23, a name left over from the
-# 2026-11-09 branch rename). "desktops" is gnome, kde or both; the base,
-# gadget, snapd and the first-boot wizard are shared.
+# 2026-11-09 branch rename); the five provider snaps and the new
+# distrobox-snap/ubuntu-toolbox-seed repos use main. "desktops" is gnome,
+# kde or both; the base, gadget, snapd, first-boot wizard and toolbox snaps
+# are shared.
 component_table() {
     cat <<'EOF'
 core-base-desktop|canonical/core-base-desktop|desktop-26-latest|core26-desktop.snap|core26-desktop-variant.snap|both|desktop/26
@@ -52,6 +54,8 @@ ubuntu-desktop-a11y|canonical/ubuntu-desktop-a11y|desktop-26-latest|ubuntu-deskt
 ubuntu-desktop-session-snap|canonical/ubuntu-desktop-session-snap|desktop-26-latest|ubuntu-desktop-session.snap|ubuntu-desktop-session.snap|gnome|desktop/26
 gnome-desktop-runtime|canonical/gnome-desktop-runtime|desktop-26-latest|gnome-desktop-runtime.snap|gnome-desktop-runtime.snap|gnome|desktop/26
 pipewire-snap|canonical/pipewire-snap|desktop-26-latest|pipewire.snap|pipewire.snap|gnome|desktop/26
+distrobox-snap|canonical/distrobox-snap|desktop-26-latest|distrobox.snap|distrobox.snap|both|main
+ubuntu-toolbox-seed|canonical/ubuntu-toolbox-seed|desktop-26-latest|ubuntu-toolbox-seed.snap|ubuntu-toolbox-seed.snap|both|main
 ubuntu-desktop-provision|chris-bainbridge/ubuntu-desktop-provision|desktop-26-latest|ubuntu-desktop-init.snap|ubuntu-desktop-init.snap|both|desktop/26
 kf6-core26|chris-bainbridge/kf6-core26|desktop-26-latest|kf6-core26.snap|kf6-core26.snap|kde|desktop/26
 plasma-core-desktop|chris-bainbridge/plasma-core-desktop|desktop-26-latest|plasma-core-desktop.snap|plasma-core-desktop.snap|kde|desktop/26
@@ -112,6 +116,12 @@ build_plasma_desktop_session() { ./build-github.sh; }
 
 # KDE runtime built from prebuilt KDE Neon apt packages.
 build_kf6_core26() {
+    ./build.sh
+}
+
+# ubuntu-toolbox-seed builds its uncompressed OCI payload into ./seed and
+# then runs snapcraft pack; plain snapcraft pack would find no ./seed payload.
+build_ubuntu_toolbox_seed() {
     ./build.sh
 }
 

@@ -95,6 +95,12 @@ GitHub releases, then fills in every snap argument you did not pass
 (`--base-snap`, `--gadget-snap`, `--snapd-snap`, the `--snap` set, and the
 KDE session/plasma snaps).
 
+The image also includes the `ubuntu-toolbox-seed` content snap, mounted
+read-only at `$SNAP/seed` in the `distrobox` snap for offline container
+creation (the OCI image is imported into the user's containers/storage, not
+the base rootfs). It is amd64-only today; arm64 builds without it and prints
+a clear build note.
+
 The one store snap this repo does not build but can substitute is
 network-manager: `--network-manager-snap <path>` (or a
 `<snaps-dir>/network-manager.snap` left by a local build) puts a locally
@@ -133,10 +139,11 @@ git clone https://github.com/canonical/accountsservice-snap
 
 The checkout must be the branch CI builds that component from: `desktop/26`
 for most components, `main` for the five provider snaps (accountsservice,
-provd, fprintd, boltd, geoclue). The default branch is right for all of
-them except `ubuntu-desktop-provision`, whose default is `main` while CI
-builds `desktop/26`; `build-snap.sh` warns when the checkout differs from
-the branch CI uses.
+provd, fprintd, boltd, geoclue) and for the new `distrobox-snap` and
+`ubuntu-toolbox-seed` repos. The default branch is right for all of them
+except `ubuntu-desktop-provision`, whose default is `main` while CI builds
+`desktop/26`; `build-snap.sh` warns when the checkout differs from the
+branch CI uses.
 
 Then run `./build.sh` exactly as above. That component is built from your
 clone with [`build-snap.sh`](../build-snap.sh) while everything else still
@@ -178,6 +185,8 @@ git clone --branch desktop/26 --single-branch https://github.com/canonical/ubunt
 git clone --branch desktop/26 --single-branch https://github.com/canonical/core-base-desktop.git
 git clone --branch desktop/26 --single-branch https://github.com/canonical/pc-amd64-gadget-desktop.git
 git clone --branch desktop/26 --single-branch https://github.com/canonical/ubuntu-core-desktop-snapd.git
+git clone --branch main --single-branch https://github.com/canonical/distrobox-snap.git
+git clone --branch main --single-branch https://github.com/canonical/ubuntu-toolbox-seed.git
 git clone --branch desktop/26 --single-branch https://github.com/chris-bainbridge/ubuntu-desktop-provision.git
 
 # GNOME
@@ -257,7 +266,7 @@ snaps are:
   `bolt_*.snap`, `geoclue_*.snap`
 - `ubuntu-desktop-a11y_*.snap`
 - `ubuntu-desktop-session_*.snap`, `gnome-desktop-runtime_*.snap`,
-  `pipewire_*.snap`
+  `pipewire_*.snap`, `distrobox_*.snap`, `ubuntu-toolbox-seed_*.snap`
 - `ubuntu-desktop-init_*.snap`
 - `kf6-core26_*.snap`, `plasma-core-desktop_*.snap`,
   `plasma-desktop-session_*.snap`

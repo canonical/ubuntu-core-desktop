@@ -53,6 +53,8 @@ jobs:
             ok=1
             for repo in canonical/pc-amd64-gadget-desktop \
                         canonical/ubuntu-core-desktop-snapd \
+                        canonical/distrobox-snap \
+                        canonical/ubuntu-toolbox-seed \
                         chris-bainbridge/ubuntu-desktop-provision \
                         chris-bainbridge/kf6-core26 \
                         chris-bainbridge/plasma-core-desktop \
@@ -68,6 +70,8 @@ jobs:
           for spec in \
             canonical/pc-amd64-gadget-desktop:pc-desktop.snap:pc-desktop.snap \
             canonical/ubuntu-core-desktop-snapd:snapd.snap:snapd.snap \
+            canonical/distrobox-snap:distrobox.snap:distrobox.snap \
+            canonical/ubuntu-toolbox-seed:ubuntu-toolbox-seed.snap:ubuntu-toolbox-seed.snap \
             chris-bainbridge/ubuntu-desktop-provision:ubuntu-desktop-init.snap:ubuntu-desktop-init.snap \
             chris-bainbridge/kf6-core26:kf6-core26.snap:kf6-core26.snap \
             chris-bainbridge/plasma-core-desktop:plasma-core-desktop.snap:plasma-core-desktop.snap \
@@ -269,6 +273,8 @@ jobs:
             --snapd-snap snaps/snapd.snap \
             --snap snaps/plasma-core-desktop.snap \
             --snap snaps/kf6-core26.snap \
+            --snap snaps/distrobox.snap \
+            --snap snaps/ubuntu-toolbox-seed.snap \
             --snap snaps/ubuntu-desktop-init.snap \
             --kde-session-snap snaps/plasma-desktop-session.snap \
             --kde-plasma-snap snaps/plasma-core-desktop.snap \
@@ -481,6 +487,8 @@ jobs:
             --snapd-snap snaps/snapd.snap \
             --snap snaps/plasma-core-desktop.snap \
             --snap snaps/kf6-core26.snap \
+            --snap snaps/distrobox.snap \
+            --snap snaps/ubuntu-toolbox-seed.snap \
             --snap snaps/ubuntu-desktop-init.snap \
             --kde-session-snap snaps/plasma-desktop-session.snap \
             --kde-plasma-snap snaps/plasma-core-desktop.snap \

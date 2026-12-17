@@ -531,6 +531,24 @@ connections.extend([
     (f"{session}:ibus-address", "snapd:personal-files"),
     (f"{session}:ibus-cache", "snapd:personal-files"),
     (f"{session}:gnome-46-2404", "gnome-46-2404:gnome-46-2404"),
+    # Offline Distrobox/rootless Podman CLI environment. distrobox is a
+    # local, unasserted --snap input (no store ID), so both endpoints use
+    # snap names. opengl/wayland/x11/audio-playback are not declared by
+    # the current distrobox snap yet; snapd safely ignores gadget
+    # connections whose plug/slot is missing, so these resolve once the
+    # snap declares them for future terminal/app use. audio-record stays
+    # intentionally disconnected.
+    ("distrobox:rootless-container", "system:rootless-container"),
+    ("distrobox:home", "system:home"),
+    ("distrobox:network", "system:network"),
+    ("distrobox:network-bind", "system:network-bind"),
+    ("distrobox:opengl", "system:opengl"),
+    ("distrobox:wayland", f"{session}:wayland"),
+    ("distrobox:x11", f"{session}:x11"),
+    ("distrobox:audio-playback", "pipewire:audio-playback"),
+    # Offline toolbox OCI image content snap (read-only $SNAP/seed).
+    ("distrobox:ubuntu-toolbox-seed",
+     "ubuntu-toolbox-seed:ubuntu-toolbox-seed"),
 ])
 
 if nm_by_name == "1":
@@ -622,6 +640,50 @@ require_provider_snaps() {
     fi
 }
 
+# The gadget connections reference the locally-provided distrobox snap and
+# the ubuntu-toolbox-seed content snap. Missing distrobox means no rootless
+# Podman/Distrobox runtime at all; missing seed on amd64 means no offline
+# base image. Fail loudly on amd64. The seed snap is amd64-only today, so
+# arm64 builds without it and gets an explicit note.
+require_toolbox_snaps() {
+    local provided="" s name
+    for s in "${extra_snaps[@]:-}"; do
+        name="$(basename "$s" .snap)"
+        name="${name%%_*}"
+        provided+=" ${name} "
+    done
+    if [[ ${provided} != *" distrobox "* ]]; then
+        cat >&2 <<'EOF'
+ERROR: the image bakes gadget connections to the locally-provided
+distrobox snap, but none was provided via --snap.
+Pass it like the CI does (see .github/workflows/build-image.yaml):
+  --snap .../distrobox.snap
+Without it the image has no rootless Podman/Distrobox runtime and its
+gadget connections never resolve.
+EOF
+        exit 1
+    fi
+    if [[ ${provided} != *" ubuntu-toolbox-seed "* ]]; then
+        if [[ ${arch} == arm64 ]]; then
+            cat >&2 <<'EOF'
+NOTE: ubuntu-toolbox-seed is amd64-only today (no arm64 payload/build
+      yet); building the arm64 image without the offline toolbox seed.
+      The distrobox content plug stays unconnected until an arm64 seed
+      snap is available and passed with --snap.
+EOF
+        else
+            cat >&2 <<'EOF'
+ERROR: the image bakes a gadget connection to the local unasserted
+ubuntu-toolbox-seed content snap, but none was provided via --snap.
+Pass it like the CI does (see .github/workflows/build-image.yaml):
+  --snap .../ubuntu-toolbox-seed.snap
+Without it the distrobox snap has no offline OCI image payload.
+EOF
+            exit 1
+        fi
+    fi
+}
+
 # T17 item 10 / T18 D9: the image must ship exactly ONE org.a11y.Bus
 # activation source -- the a11y snap's dbus slot, from which snapd
 # generates /var/lib/snapd/dbus-1/services/org.a11y.Bus.service. T13
@@ -702,6 +764,22 @@ connections.extend([
     (f"{session}:wayland-client", f"{session}:wayland"),
     (f"{session}:plasma-core26", "plasma-core26-desktop:plasma-core26"),
     (f"{session}:kf6-core26", "kf6-core26:kf6-core26"),
+    # Offline Distrobox/rootless Podman CLI environment: local unasserted
+    # snap, name endpoints; undeclared plugs (and the absent pipewire
+    # snap) are ignored by snapd until declared/seeded. The KDE session's
+    # X11 slot is x11-server (the session's own x11 plug connects to it
+    # above). audio-record stays intentionally disconnected.
+    ("distrobox:rootless-container", "system:rootless-container"),
+    ("distrobox:home", "system:home"),
+    ("distrobox:network", "system:network"),
+    ("distrobox:network-bind", "system:network-bind"),
+    ("distrobox:opengl", "system:opengl"),
+    ("distrobox:wayland", f"{session}:wayland"),
+    ("distrobox:x11", f"{session}:x11-server"),
+    ("distrobox:audio-playback", "pipewire:audio-playback"),
+    # Offline toolbox OCI image content snap (read-only $SNAP/seed).
+    ("distrobox:ubuntu-toolbox-seed",
+     "ubuntu-toolbox-seed:ubuntu-toolbox-seed"),
 ])
 
 if nm_by_name == "1":
@@ -1815,13 +1893,21 @@ if [[ ${build_snaps} == 1 ]]; then
         gnome)
             for want in accountsservice provd fprintd bolt geoclue \
                         ubuntu-desktop-a11y ubuntu-desktop-session \
-                        gnome-desktop-runtime pipewire ubuntu-desktop-init; do
+                        gnome-desktop-runtime pipewire distrobox \
+                        ubuntu-desktop-init; do
                 add_default_snap "${want}.snap"
             done
+            if [[ ${arch} == amd64 ]]; then
+                add_default_snap ubuntu-toolbox-seed.snap
+            fi
             ;;
         kde)
             add_default_snap plasma-core-desktop.snap
             add_default_snap kf6-core26.snap
+            add_default_snap distrobox.snap
+            if [[ ${arch} == amd64 ]]; then
+                add_default_snap ubuntu-toolbox-seed.snap
+            fi
             add_default_snap ubuntu-desktop-init.snap
             [[ -n ${kde_session_snap} ]] ||
                 kde_session_snap="${snaps_dir}/plasma-desktop-session.snap"
@@ -2031,6 +2117,7 @@ fi
 if [[ ${desktop} == gnome ]]; then
     require_provider_snaps
 fi
+require_toolbox_snaps
 "${desktop}_gadget_connections" "${BUILD_DIR}/squashfs-root/meta/gadget.yaml" "${nm_by_name}"
 mksquashfs "${BUILD_DIR}/squashfs-root" "${BUILD_DIR}/gadget.snap" -no-progress -noappend -comp zstd -Xcompression-level 1
 
@@ -2840,13 +2927,23 @@ if seed_sectors="$(sgdisk -p "${img}" | awk '$NF == "ubuntu-seed" { print $3 - $
    && [[ -n ${seed_sectors} ]]; then
     seed_bytes=$(( seed_sectors * 512 ))
     content_bytes="$(du -B1 "${img}" | cut -f1)"
+    duplicate_bytes=$(( content_bytes * 2 ))
+    headroom_bytes=$(( seed_bytes - duplicate_bytes ))
     echo "ubuntu-seed: $(numfmt --to=iec "${seed_bytes}") declared; image allocated $(numfmt --to=iec "${content_bytes}") (most of it the seed payload)"
-    if (( seed_bytes < content_bytes * 2 )); then
-        echo "NOTE: less than two seeds of headroom. A remodel that"
-        echo "      duplicates the seed will not fit (a new recovery"
-        echo "      system that shares snap blobs needs less). Measure a"
-        echo "      smaller declaration with --seed-size before shipping"
-        echo "      it in the gadget."
+    if (( headroom_bytes < 0 )); then
+        echo "NOTE: less than two seeds of headroom (a full duplicate needs"
+        echo "      at least $(numfmt --to=iec "${duplicate_bytes}") total and overshoots by"
+        echo "      $(numfmt --to=iec "$(( -headroom_bytes ))")); a remodel duplicating the"
+        echo "      whole seed will not fit (one sharing snap blobs needs"
+        echo "      less). The shipped value lives in the gadget; measure a"
+        echo "      candidate with --seed-size before changing it there."
+    else
+        echo "      full-duplicate remodel: $(numfmt --to=iec "${duplicate_bytes}"); headroom $(numfmt --to=iec "${headroom_bytes}")"
+        if (( headroom_bytes < 128 * 1024 * 1024 )); then
+            echo "NOTE: less than 128 MiB headroom beyond a full duplicate"
+            echo "      seed; consider increasing ubuntu-seed in the gadget"
+            echo "      metadata (measure with --seed-size first)."
+        fi
     fi
 fi
 

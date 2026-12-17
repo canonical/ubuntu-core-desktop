@@ -378,9 +378,36 @@ core24 KDE reference build (different repo,
   repo; use this flag to measure a candidate, and read the build's
   seed report (declared size vs one seed's snap payload) before
   proposing it. The seed needs room for a second recovery system
-  (a remodel or essential-snap refresh writes one); one seed
-  measures ~2.34 GiB and a full-duplicate worst case ~4.68 GiB,
-  which is why the gadget declares 5000M.
+  (a remodel or essential-snap refresh writes one). Measured with the
+  current distrobox and ubuntu-toolbox-seed snaps: GNOME one seed
+  ~2.35 GiB, full duplicate ~4.69 GiB, leaving ~197 MiB under the 5000M
+  declaration; KDE one seed ~2.77 GiB, full duplicate ~5.54 GiB, so its
+  full-duplicate worst case needs at least ~5677 MiB (6000M recommended)
+  and overshoots 5000M by ~677 MiB. The build report prints the
+  full-duplicate headroom and warns below 128 MiB; raise `ubuntu-seed` in
+  the gadget metadata (the shipped value lives there, not in this repo)
+  after measuring with `--seed-size`.
+
+## Offline toolbox seed content snap
+
+- The Distrobox offline base image (`localhost/ubuntu-toolbox:26.04`) is
+  shipped as the separate content snap `ubuntu-toolbox-seed` (source repo
+  `local-sources/ubuntu-toolbox-seed`, branch `main`). It has no apps and
+  exports its `$SNAP/seed` uncompressed OCI layout through a
+  `ubuntu-toolbox-seed` content slot; the `distrobox` snap plugs it at
+  `$SNAP/seed` and imports it into the user's containers/storage. Nothing
+  is written into the base rootfs (`custom-core.snap`); there is no
+  base-image store seeding.
+- The gadget connects `distrobox:ubuntu-toolbox-seed` to
+  `ubuntu-toolbox-seed:ubuntu-toolbox-seed` by snap name (both are local
+  unasserted snaps). The seed snap is built with its own `./build.sh`
+  (rootless podman build + snapcraft pack), wired into
+  `build-snap.sh`'s `build_ubuntu_toolbox_seed` recipe and the component
+  table; CI fetches `ubuntu-toolbox-seed.snap` from its
+  `desktop-26-latest` release alongside the other components.
+- The seed snap is amd64-only today (no arm64 payload/build yet). arm64
+  builds omit it (build-snaps.sh and build.sh print an explicit NOTE);
+  distrobox builds without the content plug until an arm64 artifact exists.
 
 ## fakeroot sessions: never share one with a static (Go) binary
 
