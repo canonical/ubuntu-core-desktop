@@ -6,8 +6,8 @@
     "model": "ubuntu-core-desktop-26-amd64-dangerous",
     "display-name":"Ubuntu Core Desktop 26 (amd64) (dangerous)",
     "architecture": "amd64",
-    "revision": "0",
-    "timestamp": "2026-09-01T14:00:00Z",
+    "revision": "1",
+    "timestamp": "2026-12-18T18:59:17+00:00",
     "grade": "dangerous",
     "storage-safety": "prefer-encrypted",
     "base": "core26-desktop",
@@ -83,6 +83,18 @@
             "default-channel": "latest/stable",
             "type": "app",
             "id": "HyhSEBPv3vHsW6uOHkQR384NgI7S6zpj"
+        },
+        {
+            "name": "gnome-core26",
+            "default-channel": "latest/stable",
+            "type": "app",
+            "id": "QZqEQWHOtcwEal2DiSXdMEvvHXFcXkkh"
+        },
+        {
+            "name": "mesa-2604",
+            "default-channel": "latest/stable",
+            "type": "app",
+            "id": "PbCvWDDwzZOUyXkMjEqt1e09TQHsJJOH"
         },
         {
             "name": "avahi",

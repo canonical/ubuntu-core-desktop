@@ -319,13 +319,23 @@ gnome_gadget_connections() {
     local gadget_yaml="$1"
     local nm_by_name="${2:-0}"
     local sid=LVkazk0JLrL0ivuHRlv3wp3bK1nAgwtN
+    local term_snaps="" s name
+    for s in "${extra_snaps[@]:-}"; do
+        [[ -n ${s} ]] || continue
+        name="$(basename "${s}" .snap)"
+        name="${name%%_*}"
+        case "${name}" in
+            terminator|ptyxis) term_snaps+=" ${name}" ;;
+        esac
+    done
     if ! grep -q '^connections:' "${gadget_yaml}"; then
         printf '\nconnections:\n' >> "${gadget_yaml}"
     fi
-    python3 - "${gadget_yaml}" "${sid}" "${nm_by_name}" <<'PYEOF'
+    python3 - "${gadget_yaml}" "${sid}" "${nm_by_name}" "${term_snaps}" <<'PYEOF'
 import sys
 
-path, sid, nm_by_name = sys.argv[1], sys.argv[2], sys.argv[3]
+path, sid, nm_by_name, term_snaps_arg = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+term_snaps = term_snaps_arg.split()
 session = "ubuntu-desktop-session"
 # A locally built network-manager snap is unasserted, so the store ID
 # cannot resolve: connect it by snap name instead.
@@ -549,6 +559,28 @@ connections.extend([
     # Offline toolbox OCI image content snap (read-only $SNAP/seed).
     ("distrobox:ubuntu-toolbox-seed",
      "ubuntu-toolbox-seed:ubuntu-toolbox-seed"),
+])
+for terminal_snap in term_snaps:
+    connections.extend([
+        (f"{terminal_snap}:toolbox", "distrobox:toolbox"),
+        (f"{terminal_snap}:desktop", f"{session}:desktop"),
+        (f"{terminal_snap}:desktop-legacy", "system:desktop-legacy"),
+        (f"{terminal_snap}:opengl", "system:opengl"),
+        (f"{terminal_snap}:wayland", f"{session}:wayland"),
+        (f"{terminal_snap}:x11", f"{session}:x11"),
+        (f"{terminal_snap}:home", "system:home"),
+        (f"{terminal_snap}:network", "system:network"),
+        (f"{terminal_snap}:process-control", "system:process-control"),
+        (f"{terminal_snap}:system-observe", "system:system-observe"),
+        # The terminal snaps are local/unasserted, so their content
+        # plugs cannot rely on store-declaration auto-connection.
+        (f"{terminal_snap}:gnome-core26", "gnome-core26:gnome-core26"),
+        (f"{terminal_snap}:gpu-2604", "mesa-2604:gpu-2604"),
+        (f"{terminal_snap}:gtk-3-themes", "gtk-common-themes:gtk-3-themes"),
+        (f"{terminal_snap}:icon-themes", "gtk-common-themes:icon-themes"),
+        (f"{terminal_snap}:sound-themes", "gtk-common-themes:sound-themes"),
+    ])
+connections.extend([
     # Thin terminal MVP: the session snap's gnome-terminal-server app runs
     # distrobox's toolbox-shell client for the default terminal profile.
     # Both snaps are local/unasserted, so use snap-name endpoints; the
@@ -1874,7 +1906,7 @@ script_dir="$(cd "$(dirname "$0")" && pwd)"
 # repeated local snap. Snap names cannot contain '_', so the stem up to
 # the first '_' is the name (same normalisation as
 # require_provider_snaps below).
-add_default_snap() {
+extra_snap_provided() {
     local want=$1 f name
     want="${want%.snap}"
     want="${want%%_*}"
@@ -1884,7 +1916,37 @@ add_default_snap() {
         name="${name%%_*}"
         [[ ${name} == "${want}" ]] && return 0
     done
+    return 1
+}
+
+add_default_snap() {
+    local want=$1
+    want="${want%.snap}"
+    want="${want%%_*}"
+    if extra_snap_provided "${want}"; then
+        return 0
+    fi
     extra_snaps+=("${snaps_dir}/${want}.snap")
+}
+
+# Desktop-snaps recipes are built outside this repository. Include a built
+# terminal snap from the cache when one is present there (versioned file
+# names are accepted; go-build passes its own desktop-snaps paths instead).
+add_optional_snap() {
+    local want=$1 f newest=""
+    want="${want%.snap}"
+    want="${want%%_*}"
+    if extra_snap_provided "${want}"; then
+        return 0
+    fi
+    for f in "${snaps_dir}/${want}.snap" "${snaps_dir}/${want}"_*.snap; do
+        [[ -f ${f} ]] || continue
+        if [[ -z ${newest} || ${f} -nt ${newest} ]]; then
+            newest="${f}"
+        fi
+    done
+    [[ -n ${newest} ]] || return 0
+    extra_snaps+=("${newest}")
 }
 
 if [[ ${build_snaps} == 1 ]]; then
@@ -1909,6 +1971,10 @@ if [[ ${build_snaps} == 1 ]]; then
             if [[ ${arch} == amd64 ]]; then
                 add_default_snap ubuntu-toolbox-seed.snap
             fi
+            # Optional desktop-snaps terminal recipes; connected by
+            # gnome_gadget_connections when present.
+            add_optional_snap terminator.snap
+            add_optional_snap ptyxis.snap
             ;;
         kde)
             add_default_snap plasma-core-desktop.snap
