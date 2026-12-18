@@ -524,7 +524,10 @@ connections.extend([
      f"{session}:session-environment-broker-api"),
     ("snap-store:desktop", f"{session}:desktop"),
     ("snap-store:wayland", f"{session}:wayland"),
-    ("snap-store:x11", f"{session}:x11"),
+    # No snap-store:x11: App Center is a Wayland client, and with x11
+    # connected a stray X probe (Mesa's Vulkan device-select layer on
+    # the Zink fallback) starts Xwayland, whose IBus --xim restart
+    # kills the session's IBus daemon. See gdm-graphical-session.md.
     ("firefox:desktop", f"{session}:desktop"),
     ("firefox:wayland", f"{session}:wayland"),
     ("firefox:x11", f"{session}:x11"),
