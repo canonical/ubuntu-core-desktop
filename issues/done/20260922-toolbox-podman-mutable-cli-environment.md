@@ -1087,10 +1087,10 @@ interface; no new broker, daemon, protocol or container selection was added.
   D-Bus IPC (`--no-dbus`, so no `remotinator`/single-instance forwarding)
   and its default `custom_command` takes precedence over layout commands.
   Ptyxis runs without systemd scopes and without Podman container discovery;
-  it has tabs/windows, not split panes. Neither snap is baked into the dev
-  image or default terminal yet; gadget connections (`<snap>:toolbox ->
-  distrobox:toolbox` plus desktop/wayland/x11) and store publishing remain.
-  Existing dev VMs/containers need the old profile/container rebuilt; snap
+  it has tabs/windows, not split panes. Neither snap is the default terminal
+  and store publishing remains (a later commit wires optional inclusion and
+  gadget connections into dev images; see Resolution). Existing dev
+  VMs/containers need the old profile/container rebuilt; snap
   refresh of distrobox while its container runs still fails stopping
   toolboxd because the container init conmon stays in the service cgroup
   (pre-existing). Other containers remain deferred.
@@ -1103,3 +1103,38 @@ interface; no new broker, daemon, protocol or container selection was added.
   behaviour in the confined session.
 - `20261120-snapd-per-user-private-tmpfs.md` — snap-private `/tmp`
   and shared X11 socket path issues.
+
+## Resolution (2026-12-18)
+
+The rootless Podman/Distrobox toolbox environment, offline seed content
+snap, default container terminal and Ubuntu Core Shell host terminal are
+implemented and verified. The dev image auto-includes and gadget-connects
+the strict Terminator and Ptyxis snaps when present; they are not the
+default terminal.
+
+Final pieces beyond the progress logs above:
+
+- Main repo `6b5bcd2` wires the terminal gadget connections (toolbox,
+  desktop, wayland/x11, content providers) and adds `gnome-core26` and
+  `mesa-2604` prerequisites to the dev model. `go-build` passes the
+  newest arch-matching desktop-snaps builds unless an explicit `--snap`
+  wins.
+- desktop-snaps `ce6da7b` stages `fonts-ubuntu` in both terminal snaps
+  because gnome-core26 omits it (upstream `ubuntu/gnome-sdk#401`), and
+  `ad00bca` switches Terminator to upstream's scalable SVG snap icon.
+- CI wiring moved the toolchain to `canonical/distrobox-snap` and
+  `canonical/ubuntu-toolbox-seed`, both created with build-and-publish
+  workflows for their `desktop-26-latest` assets. The snapd,
+  core-base-desktop, gnome-desktop-runtime and
+  ubuntu-desktop-session-snap `desktop/26` changes were pushed so image
+  CI picks up the default terminal and Ubuntu Core Shell.
+- Fresh-VM verification covered the auto-wired terminals; live VM tests
+  confirmed the font and icon fixes and working container display
+  (`gnome-calculator` and `wev`). The CI image boot gate continues to
+  verify session startup.
+
+Deferred/out of scope: additional containers and management UI,
+in-container exported terminals, other terminal snaps and per-pane CWD
+inheritance, audio/vim/htop checks, X11 default off, distrobox refresh
+while its container runs, store publishing, arm64 seed support, bitmap
+fonts and desktop icons for container GUI apps.
