@@ -6,8 +6,8 @@
     "model": "ubuntu-core-desktop-26-amd64",
     "display-name":"Ubuntu Core Desktop 26 (amd64)",
     "architecture": "amd64",
-    "revision": "0",
-    "timestamp": "2026-11-04T15:11:16+00:00",
+    "revision": "1",
+    "timestamp": "2026-12-18T13:46:15+00:00",
     "grade": "dangerous",
     "storage-safety": "prefer-encrypted",
     "base": "core26-desktop",
@@ -71,6 +71,20 @@
             "default-channel": "latest/stable",
             "type": "app",
             "id": "jZLfBRzf1cYlYysIjD2bwSzNtngY0qit"
+        },
+        {
+            "name": "steam",
+            "default-channel": "latest/stable",
+            "type": "app",
+            "id": "NeoQngJVBf2wKC48bxnF2xqmfEFGdVnx",
+            "presence": "optional"
+        },
+        {
+            "name": "gaming-graphics-core26",
+            "default-channel": "kisak-fresh/stable",
+            "type": "app",
+            "id": "niKgV1zzH0scw9z97JhfeWN93SOb9GYO",
+            "presence": "optional"
         },
         {
             "name": "gnome-46-2404",

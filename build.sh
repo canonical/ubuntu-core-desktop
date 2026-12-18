@@ -2577,6 +2577,27 @@ for extra_snap in "${extra_snaps[@]:-}"; do
   [[ -n ${extra_snap} ]] && snap_args+=(--snap "${extra_snap}")
 done
 
+# Read the assertion header for both locally signed JSON and CI models.
+# Store selections must stay out of the local-snap unassert loop.
+store_snap_names=$(python3 - "${model_assert}" <<'PYEOF'
+import sys
+
+import yaml
+
+with open(sys.argv[1], encoding="utf-8") as assertion:
+    header = yaml.safe_load("".join(iter(assertion.readline, "\n")))
+
+steam_pair = ("steam", "gaming-graphics-core26")
+if header["architecture"] == "amd64":
+    names = {snap["name"] for snap in header.get("snaps", [])}
+    if names.issuperset(steam_pair):
+        print(*steam_pair, sep="\n")
+PYEOF
+)
+while IFS= read -r store_snap; do
+  [[ -z ${store_snap} ]] || snap_args+=(--snap "${store_snap}")
+done <<< "${store_snap_names}"
+
 # --preseed. snapd has no separate "preseed" state to stop at (it runs
 # inside ubuntu-image's prepare_image state), so the whole ubuntu-image
 # call that carries --preseed needs root: it loop-mounts the base and

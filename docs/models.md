@@ -30,6 +30,16 @@ The `grade` property allows us to build with unpublished snaps, which
 is primarily intended to allow testing of modified snaps prior to
 publishing them to the store.
 
+### Steam on amd64
+
+The GNOME and KDE amd64 model definitions list `steam` (`latest/stable`)
+and `gaming-graphics-core26` (`kisak-fresh/stable`) as optional snaps.
+When the selected model lists both, `build.sh` asks ubuntu-image to seed
+them from the Snap Store by name. They keep their Store assertions and
+are not part of the local component cache. Both are removable, but
+removing the graphics provider while keeping Steam leaves Steam without
+its graphics stack.
+
 ## Modifying the models
 
 To modify the list of snaps in the model, edit the model's json
