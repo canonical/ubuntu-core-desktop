@@ -2305,42 +2305,6 @@ EOF
   rm -f \
     "${BUILD_DIR}/squashfs-root/usr/share/wayland-sessions/plasma-desktop-session.desktop" \
     "${BUILD_DIR}/squashfs-root/usr/share/factory/writable/system-data/usr/share/wayland-sessions/plasma-desktop-session.desktop"
-  # Host admin-console escape hatch: an unconfined local shell launched
-  # through gnome-terminal. The thin desktop variant dropped the old
-  # core-base-desktop hook (002.3-admin-console) that baked these, so seed
-  # them into the custom-core rootfs here when the base does not carry
-  # them. gnome-terminal launches this explicit command on the host, and
-  # gnome-terminal gives a command-line command precedence over the
-  # default profile's toolbox-shell command.
-  admin_console_rootfs="${BUILD_DIR}/squashfs-root"
-  if [[ ! -e ${admin_console_rootfs}/usr/bin/admin-console ]]; then
-    install -d "${admin_console_rootfs}/usr/bin"
-    cat > "${admin_console_rootfs}/usr/bin/admin-console" <<'EOF'
-#!/bin/bash
-
-ssh -aXq -o PubkeyAuthentication=no -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no localhost
-EOF
-    chmod 0755 "${admin_console_rootfs}/usr/bin/admin-console"
-  fi
-  if [[ ! -e ${admin_console_rootfs}/usr/share/applications/admin-console.desktop ]]; then
-    install -d "${admin_console_rootfs}/usr/share/applications"
-    cat > "${admin_console_rootfs}/usr/share/applications/admin-console.desktop" <<'EOF'
-[Desktop Entry]
-Name=Console
-Comment=Console
-Keywords=console;shell;prompt;command;commandline;cmd;
-Exec=gnome-terminal -- /usr/bin/admin-console
-Icon=org.gnome.Terminal
-Type=Application
-Categories=System;
-StartupNotify=true
-StartupWMClass=AdminConsole
-SingleMainWindow=false
-OnlyShowIn=GNOME;
-X-Ubuntu-Gettext-Domain=gnome-terminal
-EOF
-    chmod 0644 "${admin_console_rootfs}/usr/share/applications/admin-console.desktop"
-  fi
 else
   kde_sddm_integration "${BUILD_DIR}/squashfs-root" "${kde_session_snap}" "${kde_plasma_snap}"
   # Same gating as GNOME's InitialSetupEnable above: with a build-time
