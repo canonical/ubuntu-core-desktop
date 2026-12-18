@@ -528,6 +528,46 @@ connections.extend([
     ("firefox:desktop", f"{session}:desktop"),
     ("firefox:wayland", f"{session}:wayland"),
     ("firefox:x11", f"{session}:x11"),
+    # Myna dictation (ten connections; both snaps come from the model):
+    # the client's inference backend is the parakeet provider snap and
+    # pipewire supplies audio. Core Desktop GNOME runs the HUD on
+    # Wayland; the session snap now explicitly declares its desktop and
+    # wayland slots and the dictation/HUD client plugs (session PRs #45
+    # and #46 merged). myna:desktop needs the gadget because the
+    # desktop interface's plug base declaration denies auto-connection
+    # to app-provided slots; myna:notifications is a dbus plug for the
+    # session's confined notification daemon, and dbus slots are
+    # deny-auto-connection in the base declaration. myna:x11 is
+    # deliberately not connected for GNOME; the session's x11 slot is
+    # for X11 clients such as Firefox. The model component is not seeded:
+    # the provider installs it on request through its model RPC,
+    # authorised by polkit (not at first start).
+    ("myna:backend", "myna-parakeet:provider"),
+    ("myna:pipewire", "pipewire:pipewire"),
+    ("myna:desktop", f"{session}:desktop"),
+    ("myna:notifications", f"{session}:dbus-freedesktop-notifications"),
+    ("myna:wayland", f"{session}:wayland"),
+    # The session shell's dictation client uses
+    # com.canonical.Myna.Dictation (RegisterClient/UnregisterClient,
+    # the State, StatusMessage, Announcement, Captions and DraftText
+    # properties, Escape and the clipboard methods) through the myna
+    # snap's dbus dictation slot.
+    (f"{session}:dbus-myna-dictation-client", "myna:dictation"),
+    # The session shell's HUD client uses the myna snap's dbus HUD slot
+    # to watch and call com.canonical.Myna.Hud, including the quit
+    # action; the shell adopts the HUD overlay by sandboxed app id.
+    (f"{session}:dbus-myna-hud-client", "myna:hud"),
+    # Parakeet is a store snap, so these observe edges auto-connect
+    # anyway; wiring them through the gadget keeps the grants
+    # independent of auto-connect policy.
+    ("myna-parakeet:hardware-observe", "system:hardware-observe"),
+    ("myna-parakeet:system-observe", "system:system-observe"),
+    # Parakeet's polkit plug installs its action policy
+    # (com.canonical.myna.install-model and
+    # com.canonical.myna.remove-model); on request, the provider calls
+    # polkitd CheckAuthorization before its privileged snapctl model
+    # install/remove.
+    ("myna-parakeet:polkit", "system:polkit"),
     (f"{session}:wayland-client", f"{session}:wayland"),
     (f"{session}:dot-hidden", "snapd:personal-files"),
     (f"{session}:pictures-directory", "snapd:personal-files"),
