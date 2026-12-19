@@ -294,6 +294,14 @@ core24 KDE reference build (different repo,
   the environment (nothing machine-local is baked in). Update
   `tools/preseed-builder/pinned` when moving to a newer ubuntu-image;
   the headers of both files describe the refresh procedure.
+- The snapd patch `0003-snapd-image-preseed-mount-writable-fstab.patch`
+  bind-mounts the base `/etc/fstab` writable paths inside the preseed
+  chroot. Without it snapd sees the read-only base paths while
+  preseeding: interfaces that probe them (polkit checks that
+  `/usr/share/polkit-1/actions` is writable) reject their plugs, the
+  gadget connections are ignored, and first-boot account creation fails
+  with a polkit AppArmor denial (see
+  `20261208-investigate-preseeding-first-boot.md`).
 - `--apparmor-features-dir` is REQUIRED with `--preseed`; `build.sh`
   fails immediately without it. Profiles are otherwise compiled
   against the BUILD host's kernel features, which are not the image's

@@ -592,6 +592,54 @@ Verified on a locally built preseeded image with the patched snapd:
 The gate was correct to assert the session, not just GDM: the earlier
 "GDM active" measurement missed this entirely.
 
+## Preseed chroot drops polkit plugs (2026-12-19)
+
+A preseeded image's first-boot wizard hangs on the identity page after
+"Next" (spinner forever). `ubuntu_init` logs an unhandled gRPC INTERNAL
+error from provd `CreateUser`:
+
+    failed to create user: Not authorized: ... AppArmor policy prevents
+    this sender from sending this message ... label="snap.accountsservice.accounts-daemon (enforce)"
+    interface="org.freedesktop.PolicyKit1.Authority" member="CheckAuthorization"
+
+The accountsservice profile has only the polkit `Changed` receive rule,
+no `CheckAuthorization` send rule. The preseeded `state.json` records:
+
+    snap "accountsservice" has bad plugs or slots: polkit (cannot use
+    "action-prefix" attribute: "/usr/share/polkit-1/actions" is not writable)
+
+The same warning appears for `udisks2`, `fprintd` and `bolt`; the gadget
+connections for all four `*:polkit` plugs are ignored as missing plugs,
+no provider polkit action XML is written, and no polkit client grants
+are compiled.
+
+Cause: during preseed, `image/preseed/preseed_linux.go` sets up the
+chroot from the base snap and runs `handle-writable-paths` or
+`systemd-tmpfiles`, but never applies the base `/etc/fstab` writable
+bind mounts. `/usr/share/polkit-1/actions` therefore remains the
+read-only base directory when snapd evaluates the polkit plug, so
+`BeforePreparePlug` rejects it. A normal boot mounts those paths before
+snapd starts.
+
+Fix: `0003-snapd-image-preseed-mount-writable-fstab.patch` in
+`tools/preseed-builder/patches/` parses the preseed chroot's `/etc/fstab`
+after the writable tree is populated and bind-mounts every
+`/writable/system-data/...` bind entry that is not already mounted and
+whose source and target exist. This applies all base writable paths
+generically, including the polkit directories and policy/rule writes.
+
+Verified locally: patch applies to the pinned snapd tree, the
+`image/preseed` Go tests pass, and `tools/preseed-builder/build.sh`
+rebuilds `ubuntu-image`. Full preseeded image rebuild and first-boot
+wizard verification are still pending. CI smoke tests do not exercise
+wizard account creation: the amd64 gate pre-creates an autologin user
+and the arm64 tier B gate only checks that `ubuntu_init` is running
+(that gap is intentionally left for later).
+
+Related but separate:
+`20261123-accountsservice-snap-gdm3-apparmor-grants.md` (the autologin
+custom.conf write grant).
+
 ## Open questions
 
 - Preseed signing key for CI: the workflow expects the `test` brand key

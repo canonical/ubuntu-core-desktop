@@ -46,6 +46,11 @@ chain:
   No base-side copy of the provider's action XML is needed. polkitd is
   dbus-activated and only reads actions at first start; seeding
   connections happen well before that, so no reload race was observed.
+  During preseeding the base `/etc/fstab` writable bind mounts must be
+  applied inside the preseed chroot (`tools/preseed-builder` patch
+  0003). Without them the plug is rejected as bad
+  (`/usr/share/polkit-1/actions` not writable), the gadget connection is
+  dropped, and accounts-daemon's `CheckAuthorization` call is denied.
 - The implicit `:udisks2` system slot (dangerous-grade,
   `ImplicitOnCoreDangerous`) still exists in this project's snapd fork
   but is no longer used — the session plug connects to the provider

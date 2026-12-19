@@ -14,9 +14,10 @@
 #
 # This script clones pinned ubuntu-image + snapd sources, applies the
 # patches in tools/preseed-builder/patches (a --keep-local-snaps-unasserted
-# flag that keeps local --snap inputs unasserted), and builds the binary.
-# Only builds that use build.sh --preseed need it; stock ubuntu-image
-# keeps building normal images.
+# flag that keeps local --snap inputs unasserted, and fstab writable bind
+# mounts in the preseed chroot so interfaces like polkit accept their
+# plugs), and builds the binary. Only builds that use build.sh --preseed
+# need it; stock ubuntu-image keeps building normal images.
 #
 # Usage:
 #   tools/preseed-builder/build.sh            # build into dev/preseed-builder
@@ -119,6 +120,8 @@ if (( need_build == 1 )); then
         "${self_dir}/patches/0001-snapd-image-keep-local-snaps-unasserted.patch"
     git -C "${ui_dir}" apply \
         "${self_dir}/patches/0002-ubuntu-image-keep-local-snaps-unasserted-flag.patch"
+    git -C "${snapd_dir}" apply \
+        "${self_dir}/patches/0003-snapd-image-preseed-mount-writable-fstab.patch"
 
     echo "==> building"
     ( cd "${ui_dir}"

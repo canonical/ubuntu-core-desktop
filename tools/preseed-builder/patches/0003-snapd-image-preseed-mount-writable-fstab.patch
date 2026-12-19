@@ -1,0 +1,123 @@
+diff --git a/image/preseed/preseed_linux.go b/image/preseed/preseed_linux.go
+index be573c1b4d..c1817bae66 100644
+--- a/image/preseed/preseed_linux.go
++++ b/image/preseed/preseed_linux.go
+@@ -400,6 +400,28 @@ func prepareCore20Mountpoints(opts *preseedCoreOptions) (cleanupMounts func(), e
+ 		mounts = append(mounts, []string{"--bind", opts.AppArmorKernelFeaturesDir, underPreseed("sys/kernel/security/apparmor/features")})
+ 	}
+ 
++	// Bind the writable paths declared in the base's fstab. On a normal
++	// boot these are mounted before snapd runs; without them interfaces
++	// that probe or write to them (e.g. polkit's action-prefix check on
++	// /usr/share/polkit-1/actions) reject plugs during preseeding.
++	mountTargets := make(map[string]bool)
++	for _, mnt := range mounted {
++		mountTargets[mnt] = true
++	}
++	for _, mountArgs := range mounts {
++		mountTargets[mountArgs[len(mountArgs)-1]] = true
++	}
++	if entries, err := osutil.LoadMountInfo(); err == nil {
++		for _, ent := range entries {
++			mountTargets[ent.MountDir] = true
++		}
++	}
++	fstabMounts, err := writableBindMountsFromFstab(opts.PreseedChrootDir, opts.WritableDir, mountTargets)
++	if err != nil {
++		return nil, err
++	}
++	mounts = append(mounts, fstabMounts...)
++
+ 	for _, mountArgs := range mounts {
+ 		cmd := exec.Command("mount", mountArgs...)
+ 		if out, err = cmd.CombinedOutput(); err != nil {
+@@ -411,6 +433,48 @@ func prepareCore20Mountpoints(opts *preseedCoreOptions) (cleanupMounts func(), e
+ 	return cleanupMounts, nil
+ }
+ 
++func writableBindMountsFromFstab(preseedRoot, writableRoot string, existing map[string]bool) ([][]string, error) {
++	profile, err := osutil.LoadMountProfile(filepath.Join(preseedRoot, "etc/fstab"))
++	if err != nil {
++		return nil, fmt.Errorf("cannot load fstab in preseed chroot: %v", err)
++	}
++	const writableDataPrefix = "/writable/system-data/"
++	var mounts [][]string
++	for _, entry := range profile.Entries {
++		if !entry.OptBool("bind") || !strings.HasPrefix(entry.Name, writableDataPrefix) {
++			continue
++		}
++		target := filepath.Join(preseedRoot, entry.Dir)
++		if existing[target] {
++			continue
++		}
++		source := filepath.Join(writableRoot, "system-data", strings.TrimPrefix(entry.Name, writableDataPrefix))
++		srcInfo, err := os.Stat(source)
++		if err != nil {
++			if os.IsNotExist(err) {
++				logger.Debugf("preseed: skipping fstab bind mount %s -> %s: source does not exist", entry.Name, entry.Dir)
++				continue
++			}
++			return nil, err
++		}
++		dstInfo, err := os.Stat(target)
++		if err != nil {
++			if os.IsNotExist(err) {
++				logger.Debugf("preseed: skipping fstab bind mount %s -> %s: target does not exist", entry.Name, entry.Dir)
++				continue
++			}
++			return nil, err
++		}
++		if srcInfo.IsDir() != dstInfo.IsDir() {
++			logger.Debugf("preseed: skipping fstab bind mount %s -> %s: source and target type differ", entry.Name, entry.Dir)
++			continue
++		}
++		mounts = append(mounts, []string{"--bind", source, target})
++		existing[target] = true
++	}
++	return mounts, nil
++}
++
+ func systemForPreseeding(systemsDir string) (label string, err error) {
+ 	systemLabels, err := filepath.Glob(filepath.Join(systemsDir, "systems", "*"))
+ 	if err != nil && !os.IsNotExist(err) {
+diff --git a/image/preseed/preseed_uc20_test.go b/image/preseed/preseed_uc20_test.go
+index 0864063434..4bfc27f911 100644
+--- a/image/preseed/preseed_uc20_test.go
++++ b/image/preseed/preseed_uc20_test.go
+@@ -228,6 +228,20 @@ func (s *preseedSuite) testRunPreseedUC20Happy(c *C, customAppArmorFeaturesDir,
+ 	c.Assert(os.WriteFile(filepath.Join(writableTmpDir, "system-data/etc/bar/a"), nil, 0644), IsNil)
+ 	c.Assert(os.WriteFile(filepath.Join(writableTmpDir, "system-data/etc/bar/b"), nil, 0644), IsNil)
+ 
++	// fstab writable binds: two to mount, one already mounted manually
++	// (must be skipped), one whose source does not exist (must be skipped).
++	c.Assert(os.MkdirAll(filepath.Join(preseedTmpDir, "etc/polkit-1/actions"), 0755), IsNil)
++	c.Assert(os.MkdirAll(filepath.Join(preseedTmpDir, "usr/share/polkit-1"), 0755), IsNil)
++	c.Assert(os.MkdirAll(filepath.Join(preseedTmpDir, "etc/missing-target"), 0755), IsNil)
++	c.Assert(os.MkdirAll(filepath.Join(writableTmpDir, "system-data/etc/polkit-1/actions"), 0755), IsNil)
++	c.Assert(os.MkdirAll(filepath.Join(writableTmpDir, "system-data/usr/share/polkit-1"), 0755), IsNil)
++	c.Assert(os.WriteFile(filepath.Join(preseedTmpDir, "etc/fstab"), []byte(`
++/writable/system-data/usr/share/polkit-1 /usr/share/polkit-1 none bind 0 0
++/writable/system-data/etc/polkit-1/actions /etc/polkit-1/actions none bind,x-initrd.mount 0 0
++/writable/system-data/etc/systemd /etc/systemd none bind 0 0
++/writable/system-data/missing /etc/missing-target none bind 0 0
++`), 0644), IsNil)
++
+ 	mockTar := testutil.MockCommand(c, "tar", "")
+ 	defer mockTar.Restore()
+ 
+@@ -363,6 +377,15 @@ func (s *preseedSuite) testRunPreseedUC20Happy(c *C, customAppArmorFeaturesDir,
+ 		// order of umounts is reversed, prepend
+ 		expectedUmountCalls = append([][]string{{"umount", filepath.Join(preseedTmpDir, "/sys/kernel/security/apparmor/features")}}, expectedUmountCalls...)
+ 	}
++	expectedMountCalls = append(expectedMountCalls,
++		[]string{"mount", "--bind", filepath.Join(writableTmpDir, "system-data/usr/share/polkit-1"), filepath.Join(preseedTmpDir, "usr/share/polkit-1")},
++		[]string{"mount", "--bind", filepath.Join(writableTmpDir, "system-data/etc/polkit-1/actions"), filepath.Join(preseedTmpDir, "etc/polkit-1/actions")},
++	)
++	// order of umounts is reversed, prepend
++	expectedUmountCalls = append([][]string{
++		{"umount", filepath.Join(preseedTmpDir, "etc/polkit-1/actions")},
++		{"umount", filepath.Join(preseedTmpDir, "usr/share/polkit-1")},
++	}, expectedUmountCalls...)
+ 	c.Check(mockMountCmd.Calls(), DeepEquals, expectedMountCalls)
+ 
+ 	c.Check(mockTar.Calls(), DeepEquals, [][]string{
