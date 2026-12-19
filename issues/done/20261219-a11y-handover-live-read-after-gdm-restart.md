@@ -97,3 +97,32 @@ wizard session exists.
 - `20260916-provd-stale-desktop-provision-dir-blocks-gdm-restart.md`
 - `20261110-thin-line-a11y-snapped-provider-spike.md` (T59 handover
   design and live-read verification)
+
+## Resolution (2026-12-19)
+
+Fixed in core-base-desktop commit 2499c4e (desktop/26): handover mode
+now resolves the live wizard account from loginctl (a session whose
+user matches gnome-initial-setup* or whose primary group is
+gnome-initial-setup, with an existing home) instead of hardcoding
+gnome-initial-setup, and keeps the stale-ini guard when no live wizard
+session exists.
+
+Verified live on a freshly built preseeded GNOME image with the
+rebuilt base snap, wizard completed via VNC:
+
+- GDM-restart case: after `systemctl restart gdm` the wizard ran as
+  gnome-initial-setup-2 (uid 60579); toggling the screen reader on by
+  the Super+Alt+S chord set the live key true and started orca; at
+  CreateUser the journal logged "handover: live read (as
+  gnome-initial-setup-2) screen-reader-enabled=true", the channel's
+  ucd-handover-live-reader and ucd-handover-greeter-state were true
+  (while provd's ini recorded false), and the created user's dconf had
+  screen-reader-enabled=true with orca and speech-dispatcher running.
+- Normal single-boot first run: the wizard ran as gnome-initial-setup;
+  the chord set the live key true and the handover logged "live read
+  (as gnome-initial-setup) screen-reader-enabled=true", with the
+  channel files and created user's dconf true.
+- After wizard teardown in both runs, re-running the handover mode
+  logged "the wizard home is gone (a stale ini from a previous boot);
+  nothing to capture" and left the recorded decision and greeter state
+  true. No units failed.
