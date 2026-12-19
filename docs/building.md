@@ -316,6 +316,10 @@ and exposes the VM's serial console on a unix socket (connect with
 either way: `build.sh` bakes `--user` accounts straight into the image
 and always drops a `build/pc.img.nouser` marker so boot scripts know
 not to attach one; a build without `--user` boots the first-boot wizard.
+Pass `--overlay build/pc.img.overlay.qcow2` to boot through a persistent
+qcow2 overlay: the built image stays read-only and guest writes go to the
+overlay, which is reused across runs and removed by the next build's
+build-dir wipe.
 
 To drive QEMU directly instead, the equivalent command is:
 

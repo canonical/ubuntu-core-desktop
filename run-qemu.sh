@@ -3,7 +3,7 @@
 # Boot a built Ubuntu Core Desktop image under QEMU.
 #
 # Usage: ./run-qemu.sh [--vnc] [--vnc-display N] [--build-dir DIR]
-#                      [--image PATH] [--net bridge|user]
+#                      [--image PATH] [--overlay PATH] [--net bridge|user]
 #                      [--mac ADDR] [--bridge NAME]
 #                      [--serial-socket PATH] [--help]
 #
@@ -35,6 +35,9 @@ Options:
   --build-dir DIR     Directory build.sh wrote the image into
                       (default: build).
   --image PATH        Boot this image instead of <build-dir>/pc.img.
+  --overlay PATH      Boot through a persistent qcow2 overlay backed by
+                      the image (created if missing), keeping the image
+                      read-only and guest writes in PATH.
   --net MODE          VM networking: "bridge" (default, attach to a host
                       bridge with --bridge/--mac) or "user" (slirp, no
                       host setup; needed in containers, where there is
@@ -66,6 +69,7 @@ usage_error() {
 
 build_dir="build"
 image=""
+overlay=""
 net_mode="bridge"
 vm_mac="52:54:00:a1:b2:c5"
 vm_bridge="lxdbr0"
@@ -87,6 +91,9 @@ while [[ $# -gt 0 ]]; do
         --image)
             [[ $# -ge 2 ]] || usage_error "--image needs an argument"
             image="$2"; shift 2 ;;
+        --overlay)
+            [[ $# -ge 2 ]] || usage_error "--overlay needs an argument"
+            overlay="$2"; shift 2 ;;
         --net)
             [[ $# -ge 2 ]] || usage_error "--net needs an argument"
             net_mode="$2"; shift 2 ;;
@@ -121,6 +128,39 @@ if [[ ${net_mode} == user && ${bridge_opts} == 1 ]]; then
 fi
 if [[ ! -e $image ]]; then
     usage_error "Image not found: $image (run ./build.sh first, or pass --build-dir/--image)"
+fi
+
+# Optional persistent qcow2 overlay: the base image is only a read-only
+# backing file, so it can be owned by another user or on read-only
+# storage. The overlay keeps guest writes across QEMU runs.
+drive_args=(-drive file="$image",if=virtio,format=raw)
+if [[ -n $overlay ]]; then
+    command -v qemu-img >/dev/null 2>&1 \
+        || usage_error "--overlay needs qemu-img (install qemu-utils)"
+    image_real="$(realpath -- "$image")"
+    mkdir -p -- "$(dirname -- "$overlay")"
+    if [[ -e $overlay ]]; then
+        overlay_info="$(qemu-img info -- "$overlay" 2>/dev/null)" \
+            || usage_error "Not a readable qcow2 overlay: $overlay"
+        overlay_format="$(printf '%s\n' "$overlay_info" | sed -n 's/^file format: //p' | head -n1)"
+        [[ $overlay_format == qcow2 ]] \
+            || usage_error "$overlay is not a qcow2 overlay (format: ${overlay_format:-unknown})"
+        backing="$(printf '%s\n' "$overlay_info" | sed -n 's/^backing file: //p' | head -n1)"
+        if [[ -n $backing && $backing != "$image_real" ]]; then
+            case $backing in
+                /*) backing_real="$(realpath -m -- "$backing" 2>/dev/null || true)" ;;
+                *) backing_real="$(realpath -m -- "$(dirname -- "$overlay")/$backing" 2>/dev/null || true)" ;;
+            esac
+            [[ $backing_real == "$image_real" ]] \
+                || usage_error "$overlay is backed by ${backing:-nothing}, not $image (delete it or use a different --overlay)"
+        fi
+        [[ -n $backing ]] \
+            || usage_error "$overlay has no backing file (expected $image); delete it or use a different --overlay"
+    else
+        qemu-img create -q -f qcow2 -b "$image_real" -F raw -- "$overlay" >/dev/null
+        chmod g+rw -- "$overlay" 2>/dev/null || true
+    fi
+    drive_args=(-drive file="$overlay",if=virtio,format=qcow2,cache=unsafe)
 fi
 
 # Seed handling per build.sh's contract: no seed ISO either way
@@ -207,7 +247,7 @@ exec qemu-system-x86_64 \
   -global isa-fdc.fdtypeA=none \
   -global isa-fdc.fdtypeB=none \
   -bios /usr/share/ovmf/OVMF.fd \
-  -drive file="$image",if=virtio,format=raw \
+  "${drive_args[@]}" \
   -device virtio-vga-gl,edid=on,xres=1050,yres=1050 \
   "${display_args[@]}" \
   "${audio_args[@]}" \

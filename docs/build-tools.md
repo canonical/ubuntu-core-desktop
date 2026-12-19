@@ -102,7 +102,9 @@ Image in QEMU"). It handles the seed attachment (`pc.img.nouser` vs
 errors out instead of racing, display selection (SDL window, VNC via
 `--vnc`, or headless EGL), the serial unix socket, and the LXD
 bridge wait. Pin each VM's MAC (`--mac`) so its DHCP address can be
-found via the ARP table (below).
+found via the ARP table (below). `--overlay PATH` boots through a
+persistent qcow2 overlay backed by the image (created if missing), so
+the image is only read and guest writes accumulate in `PATH`.
 
 VM bridge setups differ — don't assume two of them share one bridge
 (confirmed 2026-10-27). LXD's bridge is SOCKET-ACTIVATED, not a boot
