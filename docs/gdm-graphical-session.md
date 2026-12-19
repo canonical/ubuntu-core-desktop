@@ -122,6 +122,13 @@ Open / unresolved issues (as of last investigation):
   `ubuntu-desktop-session-snap`), keeping the Mutter wait.
   `GIO_USE_PORTAL=0` does NOT work for confined snap processes - GLib
   decides from the connected `desktop` plug, not the env var.
+  Related lifecycle gap: snapd-generated user units for session apps
+  carry `Restart=on-failure` but no session binding. Without
+  `PartOf=graphical-session.target` in a core-base-desktop drop-in they
+  restart-loop during logout/teardown, and in the wizard session fail
+  with `unknown userid` once GDM removes the dynamic user. The drop-ins
+  live under
+  `variants/desktop/static/usr/lib/systemd/user/snap.ubuntu-desktop-session.*.service.d/`.
   Still open, likely-independent smaller gaps (not fixed by the above):
   - `run-session.sh`'s `$HOME/.hidden` step is resolved/moot as of
     2026-09-18: the script only appends to it (`>>`), not `mknod`, and

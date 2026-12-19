@@ -156,3 +156,31 @@ AppArmor compilation run at image build time, so first boot skips
 `snapd.seeded` (measured locally ~92.6 s -> ~18.7 s) and the
 black-screen-before-wizard window it caused. The other fixes in this
 issue are unaffected.
+
+## Update 2026-12-19: wizard teardown portal burst fixed
+
+The item 6 teardown burst had a concrete lifecycle cause. Four
+snapd-generated session units have `Restart=on-failure` but no
+`PartOf=graphical-session.target`:
+
+- `snap.ubuntu-desktop-session.xdg-desktop-portal-gnome.service`
+- `snap.ubuntu-desktop-session.xdg-document-portal.service`
+- `snap.ubuntu-desktop-session.xdg-permission-store.service`
+- `snap.ubuntu-desktop-session.session-environment-broker.service`
+
+When the wizard session stops `graphical-session.target`, those
+services fail as the compositor/session bus goes away, systemd restarts
+them, and GDM has already removed the dynamic wizard user by then, so
+every retry fails with `user: unknown userid 60578` and an empty
+`$HOME` until the start limit is hit.
+
+Added `core-override.conf` drop-ins with
+`PartOf=graphical-session.target` for those four units under
+`variants/desktop/static/usr/lib/systemd/user/` in core-base-desktop
+(the same pattern already used for `xdg-desktop-portal` and
+`xdg-desktop-portal-gtk`). Verified on the running image that systemd
+parses the drop-ins and reports `PartOf=graphical-session.target` for
+all four units; a fresh base/image build still needs to confirm the
+teardown journal is clean. The `ubuntu_init` SIGABRT at teardown is
+separate and remains tracked in
+`20261120-ubuntu-init-flutter-teardown-abort.md` (deferred).
