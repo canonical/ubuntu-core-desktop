@@ -158,7 +158,10 @@ device already exists").
   during `prepare_image`. build.sh keeps the proxy (the cache is what
   makes repeated builds cheap) and retries ubuntu-image a few times on
   those transient errors, teeing the full output to
-  `build/ubuntu-image.log`.
+  `build/ubuntu-image.log`. Preseeded builds run ubuntu-image through
+  `tools/ucd-preseed`, which resets the environment; build.sh passes
+  `--pkgproxy` there when localhost:3142 is reachable so the wrapper
+  adds `SNAPPY_FORCE_API_URL` back.
 - A local `--snap` input can silently become a STORE-asserted snap:
   ubuntu-image looks the file up in the store by its sha3-384 digest
   (`snapd image.deriveInfoForLocalSnaps`), and if a byte-identical
@@ -278,7 +281,11 @@ core24 KDE reference build (different repo,
   `tools/ucd-preseed` (the root-only wrapper). That grant is
   root-equivalent: preseed executes the seed's snapd as root, so only
   use it on a disposable machine, or build in a VM/container that
-  already has root.
+  already has root. The wrapper resets the environment for the root
+  run; build.sh passes `--pkgproxy` when localhost:3142 is reachable
+  (and `--no-pkgproxy` was not given), which adds only
+  `SNAPPY_FORCE_API_URL=http://127.0.0.1:3142` so the store downloads
+  still hit pkgproxy.
 - `--preseed` also requires a preseed-capable ubuntu-image, installed
   root-owned at `/usr/local/libexec/ubuntu-core-desktop/ubuntu-image`
   by `tools/preseed-builder/build.sh --install`. Stock ubuntu-image

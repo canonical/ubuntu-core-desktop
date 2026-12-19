@@ -18,6 +18,13 @@
 
 set -e
 
+# Probe for the local pkgproxy (see docs/build-tools.md). Used for the
+# pre-build warning and to decide whether the preseed wrapper gets
+# --pkgproxy.
+pkgproxy_reachable() {
+    timeout 2 bash -c '</dev/tcp/127.0.0.1/3142' 2>/dev/null
+}
+
 # The build's target architecture is selected with --arch (default: the
 # build environment's own architecture; see the validation below). Every
 # triplet-shaped path baked into the rootfs (the KDE dri/gbm loader
@@ -1900,14 +1907,18 @@ EOF
     real_uid=$(awk '/^Uid:/ { print $2 }' /proc/self/status)
     if (( real_uid == 0 )); then
         ui_run=("${ucd_preseed}")
+        preseed_wrapper="${ucd_preseed}"
     elif sudo -n -l /usr/local/sbin/ucd-preseed > /dev/null 2>&1; then
         ui_run=(sudo -n /usr/local/sbin/ucd-preseed)
+        preseed_wrapper=/usr/local/sbin/ucd-preseed
     elif sudo -n -l "${ucd_preseed}" > /dev/null 2>&1; then
         ui_run=(sudo -n "${ucd_preseed}")
+        preseed_wrapper="${ucd_preseed}"
     elif sudo -n true 2> /dev/null; then
         # unconstrained sudo on this machine: still funnel through the
         # wrapper so the signing HOME and the output ownership are handled
         ui_run=(sudo -n "${ucd_preseed}")
+        preseed_wrapper="${ucd_preseed}"
     else
         cat >&2 <<EOF
 
@@ -1943,6 +1954,28 @@ Drop --preseed to build an image that seeds on first boot instead.
 
 EOF
         exit 1
+    fi
+    # The wrapper resets the environment for the privileged run, so it
+    # must be told explicitly to keep the local pkgproxy URL that the
+    # non-preseeded ubuntu-image invocation inherits.
+    if [[ ${no_pkgproxy} == 0 ]] && pkgproxy_reachable; then
+        if ! grep -q -- '--pkgproxy' "${preseed_wrapper}" 2>/dev/null; then
+            cat >&2 <<EOF
+
+*** the installed ucd-preseed does not support --pkgproxy ***
+
+${preseed_wrapper} is older than build.sh. Reinstall the root-only
+wrapper:
+
+    sudo install -o root -g root -m 0755 tools/ucd-preseed \\
+        /usr/local/sbin/ucd-preseed
+
+Or pass --no-pkgproxy to build without the pkgproxy cache.
+
+EOF
+            exit 1
+        fi
+        ui_run+=(--pkgproxy)
     fi
 fi
 
@@ -2185,11 +2218,10 @@ done
 # prominently BEFORE the multi-gigabyte downloads, with a pause on a
 # terminal so the warning cannot scroll away unnoticed. Strictly
 # informational: --no-pkgproxy silences it (CI), and a build without
-# the proxy still completes.
+# the proxy still completes. The same probe decides whether the preseed
+# wrapper forwards SNAPPY_FORCE_API_URL (see below).
 if [[ ${no_pkgproxy} == 0 && -z ${FAKEROOTKEY:-} ]]; then
-    if timeout 2 bash -c '</dev/tcp/127.0.0.1/3142' 2>/dev/null; then
-        :
-    else
+    if ! pkgproxy_reachable; then
         cat >&2 <<'EOF'
 
 *** pkgproxy not reachable on localhost:3142 ***
@@ -2911,7 +2943,7 @@ ui_cmd=(
   "${model_assert}"
 )
 if (( preseed == 1 )); then
-  # tools/ucd-preseed <output-dir> <ubuntu-image args...>
+  # tools/ucd-preseed [--pkgproxy] <output-dir> <ubuntu-image args...>
   ui_cmd=("${ui_run[@]}" "${BUILD_DIR}" "${ui_cmd[@]}")
 else
   ui_cmd=(ubuntu-image "${ui_cmd[@]}")

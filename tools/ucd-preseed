@@ -10,7 +10,12 @@
 # are all denied -- so the whole ubuntu-image invocation that carries
 # --preseed is funnelled through this wrapper.
 #
-# Usage: ucd-preseed <output-dir> <ubuntu-image args...>
+# Usage: ucd-preseed [--pkgproxy] <output-dir> <ubuntu-image args...>
+#
+# --pkgproxy adds SNAPPY_FORCE_API_URL=http://127.0.0.1:3142 to the
+# otherwise reset environment so ubuntu-image's store client uses the
+# local pkgproxy cache. build.sh passes it when localhost:3142 is
+# reachable and --no-pkgproxy was not given.
 #
 # The binary is fixed: /usr/local/libexec/ubuntu-core-desktop/ubuntu-image,
 # built by tools/preseed-builder/build.sh --install (a pinned ubuntu-image
@@ -38,8 +43,13 @@
 # back to the invoking user at the end.
 set -eu
 
+use_pkgproxy=0
+if [ "${1:-}" = "--pkgproxy" ]; then
+    use_pkgproxy=1
+    shift
+fi
 [ "$#" -ge 2 ] || {
-    echo "usage: $0 <output-dir> <ubuntu-image args...>" >&2
+    echo "usage: $0 [--pkgproxy] <output-dir> <ubuntu-image args...>" >&2
     exit 2
 }
 outdir=$1
@@ -55,8 +65,9 @@ shift
 
 # The preseed assertion is signed with the caller's snap keyring
 # (~/.snap/gnupg), exactly like a JSON model would be, so keep that HOME
-# instead of running with root's own. SNAPPY_FORCE_API_URL (pkgproxy) is
-# deliberately NOT forwarded: the env is reset for the privileged run.
+# instead of running with root's own. The rest of the environment is
+# reset for the privileged run; --pkgproxy adds only the fixed local
+# pkgproxy URL.
 home=$(getent passwd "${SUDO_USER:-root}" | cut -d: -f6)
 [ -n "$home" ] || home=/root
 
@@ -64,6 +75,10 @@ rc=0
 ubuntu_image=/usr/local/libexec/ubuntu-core-desktop/ubuntu-image
 if [ ! -x "${ubuntu_image}" ]; then
     ubuntu_image=ubuntu-image
+fi
+set -- "$ubuntu_image" "$@"
+if [ "${use_pkgproxy}" = 1 ]; then
+    set -- SNAPPY_FORCE_API_URL=http://127.0.0.1:3142 "$@"
 fi
 # env -i drops SUDO_USER, and snapd's keypair manager would then look
 # at /root/.snap/gnupg instead of the invoking user's keyring. Point it
@@ -73,7 +88,7 @@ env -i \
     PATH=/snap/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     HOME="$home" LANG=C.UTF-8 \
     SNAP_GNUPG_HOME="$home/.snap/gnupg" \
-    "$ubuntu_image" "$@" || rc=$?
+    "$@" || rc=$?
 
 if [ -n "${SUDO_UID:-}" ] && [ -d "$outdir" ]; then
     chown -R "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$outdir" || true
