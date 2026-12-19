@@ -70,3 +70,61 @@ fat either. Hence deferral rather than a gate.
 - If broken, the likely fix layers: the wrapper (variant) or the
   session snap's keyring startup interplay — check what actually
   happens before changing anything.
+
+## Update (2026-12-19): live password-login test fails
+
+Tested on a freshly built preseeded GNOME image with a pre-provisioned
+password-login account (`--user` + `--password`, no `--autologin`),
+logged in through GDM.
+
+The PAM side starts correctly: gdm-session-worker logs
+
+    gkr-pam: gnome-keyring-daemon started properly and unlocked keyring
+
+and the unconfined daemon runs from the content snap wrapper with
+`/run/user/1000/keyring/control`.
+
+The D-Bus side does not connect to it. The D-Bus service and systemd
+unit start the snap app
+`/snap/bin/ubuntu-desktop-session.gnome-keyring-daemon --start
+--foreground --components=secrets` through snap run, which gives it
+
+    XDG_RUNTIME_DIR=/run/user/1000/snap.ubuntu-desktop-session
+    XDG_DATA_HOME=/home/<user>/snap/ubuntu-desktop-session/common/.local/share
+
+It looks for the control socket under the privatized runtime dir,
+misses `/run/user/1000/keyring/control`, logs
+`discover_other_daemon: 0` and starts a second daemon with a separate
+empty keyring store. The PAM daemon is never initialized by `--start`,
+creates no `~/.local/share/keyrings/login.keyring`, and exits on its
+own within about two minutes, leaving only the snap daemon.
+
+The snap daemon is also unreachable from clients: its AppArmor profile
+has no receive rule for `org.freedesktop.Secret.Service` on
+`/org/freedesktop/secrets` (the `dbus-freedesktop-secrets` slot has no
+connected plug, so no slot peer rules are generated). An unconfined
+Secret Service client got `org.freedesktop.DBus.Error.AccessDenied`
+with a daemon-side `mask="receive"` denial in the journal. Chromium
+cannot substitute for the client here either: its
+`password-manager-service` plug has no slot on this image (`snap
+connect chromium:password-manager-service` fails with `snap "snapd" has
+no "password-manager-service" interface slots`), and its display plugs
+are not auto-connected for a store-installed snap
+(`20260915-app-center-installed-snaps-need-desktop-interface-connections.md`).
+
+Control check: running the same daemon sequence manually as the user
+with the real `XDG_RUNTIME_DIR=/run/user/1000` and
+`XDG_DATA_HOME=/home/<user>/.local/share` works. A `--daemonize --login`
+daemon fed the login password on stdin followed by `--start
+--components=secrets` prints `discover_other_daemon: 1`, creates
+`login.keyring` and `user.keystore`, owns `org.freedesktop.secrets`, and
+a Secret Service client opens a session, creates an item with prompt
+`/`, reads the secret back and deletes it with no unlock prompt. The
+PAM handoff mechanism itself is sound; the snap-routed daemon does not
+join it.
+
+Still open: the user-visible test (save a password, log out and back
+in, no unlock prompt) fails before the first save. The fix needs the
+D-Bus-activated daemon to use the PAM daemon's runtime control socket
+and keyring store (and be reachable on its D-Bus slot), or the PAM
+handoff to be moved into the confined daemon's environment.

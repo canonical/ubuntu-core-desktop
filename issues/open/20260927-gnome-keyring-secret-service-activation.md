@@ -60,3 +60,46 @@ close this one with it. If activation still fails with the files
 present, the useful evidence is which Exec= the session bus actually
 tried and whether the `desktop`-plug-connected app can reach the snap's
 `dbus-freedesktop-secrets` slot.
+
+## Update (2026-12-19): activation works, Secret Service still unreachable
+
+Live test on a freshly built preseeded GNOME image with a password-login
+account (see `20261108-check-gnome-keyring-pam-handoff.md`):
+
+- The D-Bus service now activates the snap daemon and
+  `org.freedesktop.secrets` gains an owner (pid of
+  `gnome-keyring-daemon --start --foreground --components=secrets`), so
+  the "activatable with no owner" symptom is gone.
+- The daemon is still not usable end to end. It runs with snap-privatized
+  `XDG_RUNTIME_DIR=/run/user/1000/snap.ubuntu-desktop-session` and
+  `XDG_DATA_HOME=.../snap/ubuntu-desktop-session/common/.local/share`, so
+  it misses the PAM daemon's `/run/user/1000/keyring/control`, starts a
+  second daemon with an empty keyring store, and exposes no default
+  collection (`ReadAlias("default")` returns `/`).
+- Its AppArmor profile denies client calls: the
+  `dbus-freedesktop-secrets` slot has no connected plug, so no receive
+  rules are generated, and an unconfined Secret Service client gets
+  `org.freedesktop.DBus.Error.AccessDenied` (daemon-side
+  `mask="receive"` denial).
+- `snap connections` shows
+  `ubuntu-desktop-session:dbus-freedesktop-secrets` unconnected.
+  `password-manager-service` has no slot at all on this image (`snap
+  connect chromium:password-manager-service` fails with `snap "snapd"
+  has no "password-manager-service" interface slots`), so a
+  store-installed Chromium cannot reach the service either.
+- The portal Secret slot (`dbus-portal-secret` ->
+  `dbus-freedesktop-impl-portal-secret`) is the only connected D-Bus
+  slot; the direct `org.freedesktop.secrets` API used by libsecret apps
+  has no working path.
+
+The daemon's own code works: started manually with the real
+`XDG_RUNTIME_DIR` and `XDG_DATA_HOME` after a `--daemonize --login`
+daemon unlocked the login keyring, it creates `login.keyring`, owns
+`org.freedesktop.secrets`, and a Secret Service client creates, reads
+and deletes an item with no unlock prompt.
+
+Keep open: the activation files exist but Secret Service is still
+unavailable to apps. The remaining work is the daemon environment and
+reachability: use the real runtime/data dirs (or the PAM daemon's
+control socket), and allow clients on the `org.freedesktop.secrets`
+slot (including a `password-manager-service` slot for confined snaps).
