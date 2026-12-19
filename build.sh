@@ -565,9 +565,13 @@ connections.extend([
     # geoclue provider snap: the session's geoclue plug (gnome-shell's
     # location indicator and its agent, gsd-datetime's timezone
     # lookup) connects to the provider's slot; the daemon needs plain
-    # network access for the location data sources.
+    # network access for the location data sources, plus avahi-observe
+    # for the D-Bus service browsing libavahi-client does for the
+    # network-NMEA source (the avahi snap's connected-slot rules admit
+    # only peers holding that plug).
     (f"{session}:geoclue", "geoclue:geoclue"),
     ("geoclue:network", "system:network"),
+    ("geoclue:avahi-observe", "dVK2PZeOLKA7vf1WPCap9F8luxTk9Oll:avahi-observe"),
     # Accessibility provider snap: the image's ONE org.a11y.Bus
     # activation source (assert_single_a11y_bus_provider). dbus slots
     # are deny-auto-connection in the base declaration, so every edge
@@ -661,6 +665,18 @@ connections.extend([
      "gnome-desktop-runtime:gnome-desktop-runtime"),
     (f"{session}:pipewire", "pipewire:pipewire"),
     (f"{session}:audio-playback", "pipewire:audio-playback"),
+    # PipeWire/WirePlumber's own standard plugs: bluez for Bluetooth
+    # audio (A2DP/HSP), the observe plugs for hardware/system info
+    # (DMI quirks, /proc/1 checks), media-control for MPRIS, and
+    # upower-observe for WirePlumber's battery reporting. Unconnected,
+    # WirePlumber logs AccessDenied for bluez5 GetManagedObjects and
+    # UPower. (WirePlumber's snapd permission-prompting socket connect
+    # is a separate snapd-interface question and is not fixed here.)
+    ("pipewire:bluez", "JmzJi9kQvHUWddZ32PDJpBRXUpGRxvNS:service"),
+    ("pipewire:hardware-observe", "system:hardware-observe"),
+    ("pipewire:system-observe", "system:system-observe"),
+    ("pipewire:media-control", "system:media-control"),
+    ("pipewire:upower-observe", "upower:upower"),
     ("pipewire:dbus-portal-desktop",
      f"{session}:dbus-freedesktop-portal-desktop"),
     ("pipewire:dbus-portal-permission-store",
