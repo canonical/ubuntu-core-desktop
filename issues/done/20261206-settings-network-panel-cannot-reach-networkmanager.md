@@ -118,3 +118,16 @@ tracked in `20261206-vpn-connections-cannot-be-created-from-settings.md`.
   connections imported through it activate and carry traffic.
 - No polkit prompt is involved: the NM snap is built with
   `-Dpolkit=false`, so authorization is not the blocker here.
+
+## Resolution (2026-12-19)
+
+The two commits recorded above (`2ad177a` network-manager plug,
+`7167a39` cups-control/polkit-agent plugs) are on
+`canonical/ubuntu-desktop-session-snap` `desktop/26`; the image CI
+consumes that repo's `desktop-26-latest` release artifact. Verified on
+the rebuilt image as recorded above (Settings -> Network lists the
+wired connections; zero NetworkManager denials). The store `26/stable`
+release remains tracked by
+`20261103-publish-core-desktop-snaps-to-the-store.md`; the
+`cups-control` half takes effect with the cups snap tracked in
+`20261127-printing-support-cups-settings-printers.md`.

@@ -1,3 +1,8 @@
+---
+upstream: https://github.com/canonical/ubuntu-desktop-provision/pull/1634
+waiting_since: 2026-11-23
+---
+
 # provd CreateUser rollback calls DeleteUser with the wrong D-Bus signature
 
 ## Impact / Priority
@@ -106,3 +111,9 @@ PR. The owner wants to review the diff before the PR is filed.
   `20261123-accountsservice-snap-gdm3-apparmor-grants.md`'s DELIVERY
   section for the branch/pin ladder (fork core26-provd integration
   branch @ fb2d845b2 until the PRs merge, then canonical:main).
+
+## Waiting (2026-12-19)
+
+Local fix and end-to-end verification are complete (above);
+canonical/ubuntu-desktop-provision#1634 is open upstream. Moved to
+waiting/ until it merges and the provd-snap pin can flip.

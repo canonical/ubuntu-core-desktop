@@ -101,3 +101,15 @@ diagnosis above are out of date but the bug is not clearly gone:
 
 Do not re-derive the old journal; reproduce on the current image and
 record which uid owns the dir before the failing restart.
+
+## Resolution (2026-12-19)
+
+Verified on a freshly built preseeded GNOME image (QEMU overlay): the
+first initial-setup session ran as uid 60578 with home
+`/run/gdm3/home/gnome-initial-setup`, and provd served `init.socket`
+under `desktop-provision` there. After `systemctl restart gdm` the new
+session ran as uid 60579 with a fresh home
+`/run/gdm3/home/gnome-initial-setup-2` (the old session home was
+removed), and provd created and bound
+`/run/gdm3/home/gnome-initial-setup-2/desktop-provision/init.socket`
+with no ownership error. The stale-dir failure no longer reproduces.

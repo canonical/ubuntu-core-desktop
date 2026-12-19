@@ -62,3 +62,15 @@ retargeted the PR to desktop/26-fat automatically.
 - If the PR's intent turns out to be fully obsolete, close it with
   that explanation instead of porting — but verify obsolescence, don't
   assume it.
+
+## Resolution (2026-12-19)
+
+Both PRs against the old desktop/26 are resolved:
+canonical/core-base-desktop#92 ("add gdm3 configuration to fstab and
+core-writable.conf") merged into desktop/26 on 2026-11-23, and the
+thin variant carries the equivalent gdm3 entries
+(`variants/desktop/fstab.d/desktop.conf`,
+`variants/desktop/writable.conf.d/desktop.conf`, and the `/etc/gdm3`
+entry in `hooks-build/100-factory-files.build`). PR #91
+(ubuntu-wallpapers stage-package) was closed unmerged: the thin design
+routes wallpaper data through the content snaps. No port work remains.

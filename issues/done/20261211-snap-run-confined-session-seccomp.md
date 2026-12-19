@@ -114,3 +114,14 @@ ubuntu-core-desktop-snapd` builds from `local-sources/`).
   (`maybeWaitForSecurityProfileRegeneration`)
 - `20261211-verify-myna-dictation-in-vm.md`
 - `20261211-myna-session-integration-anomalies.md`
+
+## Resolution (2026-12-19)
+
+Fixed in the snapd fork commit `17900649ab` ("interfaces/desktop-launch:
+allow snap-seccomp to load libseccomp"), which adds the non-multiarch
+snapd lib directory and the cgroup/apparmor-feature reads to the
+desktop-launch profile. The fix is in `canonical/ubuntu-core-desktop-snapd`
+`desktop/26` and in the image's `snaps/snapd.snap` (`2.76.3+gdev.63`).
+Verified as recorded above: `snap run` under the confined terminal
+profile succeeds, and a cold boot shows no libseccomp or
+cgroup.controllers denials.

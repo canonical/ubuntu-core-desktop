@@ -151,3 +151,14 @@ What remains of this issue is the build-time cost and the unexplained
 runner spread (nested-VM CPU vs I/O); the first-boot flakiness this
 issue was opened for is gone. The profile-set diff between preseeded and
 first-boot-compiled sets is still a follow-up in the preseed issue.
+
+## Resolution (2026-12-19)
+
+The first-boot impact this issue was opened for is resolved: preseed is
+the CI/release default for GNOME amd64/arm64 and KDE amd64
+(`20261208-investigate-preseeding-first-boot.md`), so profile
+compilation and the seed change run at image build time. Locally
+`snapd.seeded` drops from ~92.6 s to ~18.7 s and the session arrives
+~74 s earlier. The remaining 20+ min runner compile is a build-time
+cost, not a first-boot or gate problem, and is covered by the open
+build-time-cost questions in the preseed issue.

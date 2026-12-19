@@ -92,3 +92,11 @@ tracked in `20261109-remove-old-images.md`; if that removal gets
 actioned by deleting the product config outright, any future
 Launchpad/cdimage move starts from a fresh product setup rather than a
 resurrection.
+
+## Resolution (2026-12-19)
+
+Investigation complete; decision recorded: do not move to
+Launchpad/cdimage now. The GitHub dangerous-image pipeline is the
+artifact we ship; a cdimage/livecd-rootfs port is revisited only once
+the snaps are store-published/asserted and the model is store-resolved
+(see "Revisit when" above). Closed as a decision record.

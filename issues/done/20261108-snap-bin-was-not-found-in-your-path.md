@@ -15,3 +15,11 @@ note's described symptoms.
    gives
 
        warnings: /snap/bin was not found in your $PATH
+
+## Resolution (2026-12-19)
+
+Verified on a freshly built preseeded GNOME image: the login environment
+has `/snap/bin` in `PATH` (from `/etc/environment`; the base also ships
+the `/etc/profile.d/apps-bin-path.sh` symlink), and
+`snap install hello-world` completed without the `/snap/bin was not
+found in your $PATH` warning.

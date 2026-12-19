@@ -184,3 +184,21 @@ all four units; a fresh base/image build still needs to confirm the
 teardown journal is clean. The `ubuntu_init` SIGABRT at teardown is
 separate and remains tracked in
 `20261120-ubuntu-init-flutter-teardown-abort.md` (deferred).
+
+## Resolution (2026-12-19)
+
+Verified end-to-end on a freshly built preseeded GNOME image (base snap
+rebuilt with f5b7213 including the four `PartOf=` drop-ins; QEMU,
+8 GiB, 4 vCPU), wizard driven through to completion via VNC:
+
+- the handover path unit activated once at CreateUser and did not storm
+  (no trigger-limit hit; `systemctl is-system-running` = running);
+- the created user's first session started immediately (gnome-shell on
+  seat0); journal grep for "Timed out waiting for content-snap image
+  data setup", gdk-pixbuf-query/StartServiceByName timeouts,
+  "No DConf source" and "unknown userid" returned 0;
+- on wizard teardown the four portal services were stopped cleanly
+  (Stopping/Stopped, no restart burst) and no units failed.
+
+The `ubuntu_init` SIGABRT at teardown still occurs and remains tracked
+in `20261120-ubuntu-init-flutter-teardown-abort.md`.

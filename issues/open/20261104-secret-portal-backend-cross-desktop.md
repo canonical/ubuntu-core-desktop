@@ -40,3 +40,20 @@ assertion must be updated together with any fix here.
    which desktop is being built) vs keeping them in the shared base
    with desktop-neutral Exec= paths;
 3. check what KDE uses for the Secret portal backend at all.
+
+## Update (2026-12-19): the service is now shipped by the thin base
+
+The "no built snap has ever shipped it" premise above is out of date.
+The thin desktop variant ships
+`variants/desktop/static/usr/share/dbus-1/services/org.freedesktop.impl.portal.Secret.service`
+(commit d2979fc "Add the desktop rootfs and GNOME runtime integration"),
+and the built base snap (`core26-desktop 20261218+desktop`) contains
+it. The remaining work is narrowed to:
+
+1. Test on the GNOME image whether the Secret portal actually works
+   (does gnome-keyring-daemon own org.freedesktop.impl.portal.Secret,
+   and can a portal client store and retrieve a secret?);
+2. decide placement for the GNOME-specific activation file on the
+   shared base that also feeds KDE (per-desktop restore in build.sh vs
+   keeping it in the base with a desktop-neutral Exec=);
+3. check what KDE uses for the Secret portal backend.
