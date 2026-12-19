@@ -302,36 +302,34 @@ core24 KDE reference build (different repo,
   gadget connections are ignored, and first-boot account creation fails
   with a polkit AppArmor denial (see
   `20261208-investigate-preseeding-first-boot.md`).
-- `--apparmor-features-dir` is REQUIRED with `--preseed`; `build.sh`
-  fails immediately without it. Profiles are otherwise compiled
-  against the BUILD host's kernel features, which are not the image's
-  ABI (2026-12: pc-kernel 7.0 exposed 67 feature files including
-  `network_v9_skb`; a 7.4-rc2 host exposed 50 and lacked the
-  `network` marker).
-- Generate the directory from the same kernel snap the model resolves:
-
-      tools/kernel-apparmor-features.sh \
-          --kernel-snap pc-kernel_<rev>.snap \
-          --output /path/to/apparmor-features
-
-  The tool supports amd64 and arm64 (default: the host architecture;
-  `--arch` selects a foreign target for testing). It extracts the UKI's
-  `.linux` section with `objcopy` (falling back to a PE-section parser
-  when binutils lacks the target), decompresses the arm64 zstd `zimg`
-  payload when present, boots the target kernel under QEMU (`-machine
-  q35` or `-machine virt`; KVM when available, TCG otherwise) with a
-  tiny static-busybox initramfs, copies
+- With `--preseed`, `build.sh` captures the target kernel's AppArmor
+  ABI automatically when `--apparmor-features-dir` is omitted: it
+  resolves the kernel snap and channel from the model, downloads that
+  snap (or the revision given with `--revision <kernel>:<rev>`), runs
+  `tools/kernel-apparmor-features.sh --arch <arch>`, validates the
+  output, and pins the downloaded revision into the image. Pass
+  `--apparmor-features-dir` only to reuse an explicit capture. Profiles
+  must not be compiled against the BUILD host's kernel features, which
+  are not the image's ABI (2026-12: pc-kernel 7.0 exposed 67 feature
+  files including `network_v9_skb`; a 7.4-rc2 host exposed 50 and
+  lacked the `network` marker).
+- `tools/kernel-apparmor-features.sh` supports amd64 and arm64 (default:
+  the host architecture; `--arch` selects a foreign target for testing).
+  It extracts the UKI's `.linux` section with `objcopy` (falling back to
+  a PE-section parser when binutils lacks the target), decompresses the
+  arm64 zstd `zimg` payload when present, boots the target kernel under
+  QEMU (`-machine q35` or `-machine virt`; KVM when available, TCG
+  otherwise) with a tiny static-busybox initramfs, copies
   `/sys/kernel/security/apparmor/features` to tmpfs first (securityfs
   files report size 0, so tarring them directly stores empty files),
-  and sends the tree back over the serial console. Pass the same
-  revision to the build (`--revision pc-kernel:<rev>`) so the profiles
-  and the seeded kernel cannot diverge.
-- CI (GNOME amd64/arm64 and KDE amd64) resolves the model's kernel
-  snap and channel, downloads that snap on every image run, generates
+  and sends the tree back over the serial console.
+- CI (GNOME amd64/arm64 and KDE amd64) still resolves the model's
+  kernel snap and channel once per job, downloads that snap, generates
   the features, and passes `--revision` plus `--apparmor-features-dir`
-  to both the boot-gate and published builds. The features directory is
-  not committed or cached: the kernel revision and the text extraction
-  tool are the source of truth. The workflows also install the pinned
+  to both the boot-gate and published builds so both use the same
+  kernel revision. The features directory is not committed or cached:
+  the kernel revision and the text extraction tool are the source of
+  truth. The workflows also install the pinned
   preseed builder (Go + cache keyed by `tools/preseed-builder/pinned`
   and the patches; arm64 has its own cache key because the binary is
   architecture-specific), import the `PRESEED_SIGNING_KEY` secret into

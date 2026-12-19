@@ -36,7 +36,8 @@
 #       --output /path/to/apparmor-features
 #
 # The output directory is what ubuntu-image wants for
-# --apparmor-features-dir (build.sh --preseed requires it).
+# --apparmor-features-dir (build.sh --preseed captures it automatically
+# when --apparmor-features-dir is omitted).
 #
 # Supports amd64 and arm64 targets. The default target is the host
 # architecture; --arch allows inspecting a foreign kernel (for example

@@ -153,10 +153,13 @@ VM/container as the safer option.
   - opt-in flag; requires the installed builder and fails fast (before
     the long pre-image steps) with instructions when it is missing or
     lacks the flag;
-  - requires `--apparmor-features-dir` captured from the target kernel;
-    there is no host-ABI fallback. The error prints the
-    `snap download` + tool commands. `--revision <snap>:<rev>` pins the
-    kernel revision so the features and the seeded kernel match;
+  - captures the target kernel's AppArmor features automatically when
+    `--apparmor-features-dir` is omitted: resolves the model's kernel
+    snap/channel, downloads that snap (or the pinned `--revision`),
+    runs `tools/kernel-apparmor-features.sh --arch <arch>`, and pins
+    the downloaded kernel revision so the features and seeded kernel
+    match. `--apparmor-features-dir` remains an explicit override;
+    there is no host-ABI fallback;
   - passes `--preseed --keep-local-snaps-unasserted
     --preseed-sign-key <key> --apparmor-features-dir <dir>`;
   - requires either real UID 0 or a working privileged path: a passwordless

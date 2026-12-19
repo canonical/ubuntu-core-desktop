@@ -244,13 +244,12 @@ Optional:
                               its account in the model's preseed-authority
                               (default: the brand account).
   --apparmor-features-dir <dir>
-                              AppArmor kernel features directory captured
-                              from the target kernel. REQUIRED with
-                              --preseed: profiles are otherwise compiled
-                              against the build host's kernel ABI.
-                              Generate it with
-                              tools/kernel-apparmor-features.sh. Ignored
-                              without --preseed.
+                              Optional AppArmor kernel features directory
+                              captured from the target kernel. With
+                              --preseed this is captured automatically
+                              from the model's kernel snap when omitted
+                              (and the kernel revision is pinned to the
+                              captured snap). Ignored without --preseed.
   --revision <snap>:<rev>     Pin an asserted snap to a store revision
                               (repeatable). CI uses this for pc-kernel so
                               the target AppArmor features and the seeded
@@ -303,6 +302,149 @@ hash_password() {
         return 1
     fi
     printf '%s\n' "${hash}"
+}
+
+validate_apparmor_features_dir() {
+    local dir=$1 aa_dir
+    if [[ ! -d ${dir} ]]; then
+        echo "ERROR: AppArmor features directory ${dir}: not a directory" >&2
+        return 1
+    fi
+    dir=$(readlink -f "${dir}")
+    for aa_dir in caps domain file policy; do
+        if [[ ! -d ${dir}/${aa_dir} ]]; then
+            echo "ERROR: ${dir} is missing ${aa_dir}/" >&2
+            echo "Generate it with tools/kernel-apparmor-features.sh." >&2
+            return 1
+        fi
+    done
+    if [[ ! -s ${dir}/domain/version ]]; then
+        echo "ERROR: ${dir}/domain/version is empty" >&2
+        echo "The features directory was not captured correctly." >&2
+        return 1
+    fi
+    if [[ ! -s ${dir}/caps/mask ]]; then
+        echo "ERROR: ${dir}/caps/mask is empty" >&2
+        echo "The features directory was not captured correctly." >&2
+        return 1
+    fi
+    printf '%s\n' "${dir}"
+}
+
+model_kernel_snap() {
+    python3 - "$1" <<'PYEOF'
+import json
+import sys
+
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+try:
+    model = json.loads(text)
+except json.JSONDecodeError:
+    # Signed model assertion (YAML-like header/body format).
+    snaps = []
+    cur = None
+    in_snaps = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line == "snaps:":
+            in_snaps = True
+            continue
+        if not in_snaps:
+            continue
+        if line == "-" or line.startswith("- "):
+            if cur is not None:
+                snaps.append(cur)
+            cur = {}
+            rest = line[1:].strip()
+            if rest and ":" in rest:
+                key, value = rest.split(":", 1)
+                cur[key.strip()] = value.strip().strip('"').strip("'")
+            continue
+        if cur is not None and ":" in line:
+            key, value = line.split(":", 1)
+            cur[key.strip()] = value.strip().strip('"').strip("'")
+    if cur is not None:
+        snaps.append(cur)
+    model = {"snaps": snaps}
+
+for snap in model.get("snaps", []):
+    if snap.get("type") == "kernel":
+        name = snap.get("name", "")
+        if not name:
+            break
+        channel = snap.get("default-channel") or "latest/stable"
+        print(name, channel)
+        sys.exit(0)
+sys.exit("no kernel snap found in model")
+PYEOF
+}
+
+generate_apparmor_features() {
+    local kernel_info kernel_name kernel_channel kernel_snap kernel_rev
+    local pinned_rev="" target_dir="${BUILD_DIR}/apparmor-features"
+    local work_dir="${BUILD_DIR}/target-kernel" snap_revision
+
+    kernel_info="$(model_kernel_snap "${model_json}")" || {
+        echo "ERROR: cannot find the kernel snap in model ${model_json}" >&2
+        return 1
+    }
+    read -r kernel_name kernel_channel <<< "${kernel_info}"
+    if [[ -z ${kernel_name} ]]; then
+        echo "ERROR: empty kernel snap name in model ${model_json}" >&2
+        return 1
+    fi
+    case "${kernel_channel}" in
+        */*) ;;
+        *) kernel_channel="latest/${kernel_channel}" ;;
+    esac
+
+    for snap_revision in "${snap_revisions[@]:-}"; do
+        [[ -n ${snap_revision} ]] || continue
+        if [[ ${snap_revision%%:*} == "${kernel_name}" ]]; then
+            pinned_rev="${snap_revision#*:}"
+        fi
+    done
+
+    rm -rf "${work_dir}" "${target_dir}"
+    mkdir -p "${work_dir}"
+    if [[ -n ${pinned_rev} ]]; then
+        echo "==> downloading ${kernel_name} revision ${pinned_rev} for target AppArmor features"
+        env -u LD_PRELOAD -u FAKEROOTKEY snap download "${kernel_name}" \
+            --revision="${pinned_rev}" --target-directory="${work_dir}"
+    else
+        echo "==> downloading ${kernel_name} (${kernel_channel}) for target AppArmor features"
+        env -u LD_PRELOAD -u FAKEROOTKEY snap download "${kernel_name}" \
+            --channel="${kernel_channel}" --target-directory="${work_dir}"
+    fi
+    kernel_snap="$(find "${work_dir}" -maxdepth 1 -name '*.snap' -print -quit)"
+    if [[ -z ${kernel_snap} ]]; then
+        echo "ERROR: ${kernel_name} download produced no .snap in ${work_dir}" >&2
+        return 1
+    fi
+    kernel_rev="$(basename "${kernel_snap}" .snap)"
+    kernel_rev="${kernel_rev##*_}"
+    if [[ ! ${kernel_rev} =~ ^[0-9]+$ ]]; then
+        echo "ERROR: cannot parse ${kernel_name} revision from ${kernel_snap}" >&2
+        return 1
+    fi
+    if [[ -n ${pinned_rev} && ${kernel_rev} != "${pinned_rev}" ]]; then
+        echo "ERROR: downloaded ${kernel_name} revision ${kernel_rev}, expected ${pinned_rev}" >&2
+        return 1
+    fi
+
+    echo "==> capturing target AppArmor features from ${kernel_name} revision ${kernel_rev}"
+    env -u LD_PRELOAD -u FAKEROOTKEY "${script_dir}/tools/kernel-apparmor-features.sh" \
+        --kernel-snap "${kernel_snap}" \
+        --arch "${arch}" \
+        --output "${target_dir}"
+    rm -rf "${work_dir}"
+    apparmor_features_dir="$(validate_apparmor_features_dir "${target_dir}")" || return 1
+    if [[ -z ${pinned_rev} ]]; then
+        snap_revisions+=("${kernel_name}:${kernel_rev}")
+        echo "==> pinned ${kernel_name} to revision ${kernel_rev} for this build"
+    fi
+    return 0
 }
 
 # --- Desktop-specific pieces -----------------------------------------
@@ -1679,33 +1821,12 @@ cmdline_extra="systemd.journald.forward_to_console=1 systemd.journald.max_level_
 # build host's /sys/kernel/security/apparmor/features is not the target
 # kernel's ABI (the 2026-12 pc-kernel 7.0 had network_v9_skb and the
 # "network" marker; a 7.4-rc2 build host had neither), so a preseeded
-# build must be given a features directory captured from the target
-# kernel. tools/kernel-apparmor-features.sh generates one by booting the
-# kernel snap under QEMU.
+# build needs a features directory captured from the target kernel.
+# --apparmor-features-dir can supply one explicitly; otherwise
+# generate_apparmor_features captures it automatically from the model's
+# kernel snap once BUILD_DIR is ready.
 if [[ -n ${apparmor_features_dir} ]]; then
-    if [[ ! -d ${apparmor_features_dir} ]]; then
-        echo "ERROR: --apparmor-features-dir ${apparmor_features_dir}:" \
-            "not a directory" >&2
-        exit 1
-    fi
-    apparmor_features_dir=$(readlink -f "${apparmor_features_dir}")
-    for aa_dir in caps domain file policy; do
-        if [[ ! -d ${apparmor_features_dir}/${aa_dir} ]]; then
-            echo "ERROR: ${apparmor_features_dir} is missing ${aa_dir}/" >&2
-            echo "Generate it with tools/kernel-apparmor-features.sh." >&2
-            exit 1
-        fi
-    done
-    if [[ ! -s ${apparmor_features_dir}/domain/version ]]; then
-        echo "ERROR: ${apparmor_features_dir}/domain/version is empty" >&2
-        echo "The features directory was not captured correctly." >&2
-        exit 1
-    fi
-    if [[ ! -s ${apparmor_features_dir}/caps/mask ]]; then
-        echo "ERROR: ${apparmor_features_dir}/caps/mask is empty" >&2
-        echo "The features directory was not captured correctly." >&2
-        exit 1
-    fi
+    apparmor_features_dir="$(validate_apparmor_features_dir "${apparmor_features_dir}")" || exit 1
 fi
 
 for snap_revision in "${snap_revisions[@]:-}"; do
@@ -1716,39 +1837,6 @@ for snap_revision in "${snap_revisions[@]:-}"; do
         exit 1
     fi
 done
-
-if (( preseed == 1 )) && [[ -z ${apparmor_features_dir} ]]; then
-    cat >&2 <<'EOF'
-
-*** --preseed needs --apparmor-features-dir ***
-
-Preseeding compiles AppArmor profiles for the image's kernel. Without
-this directory snapd reads the BUILD HOST's
-/sys/kernel/security/apparmor/features, so the profiles are generated
-for the wrong kernel ABI (2026-12: a 7.4-rc2 host lacked the target
-pc-kernel 7.0 "network" marker).
-
-Generate the directory from the kernel snap the model resolves:
-
-    snap download pc-kernel --channel=<model channel>
-    tools/kernel-apparmor-features.sh \
-        --kernel-snap pc-kernel_<rev>.snap \
-        --output /path/to/apparmor-features
-
-Then re-run the same build with:
-
-    --apparmor-features-dir /path/to/apparmor-features
-
-For a reproducible build, also pin the kernel revision from the snap
-filename:
-
-    --revision pc-kernel:<rev>
-
-Drop --preseed to build an image that seeds on first boot instead.
-
-EOF
-    exit 1
-fi
 
 # --preseed needs root for the ubuntu-image call (loop mounts of the base
 # and snapd snaps, sysfs/securityfs/devtmpfs, chroot -- none of which a
@@ -2148,6 +2236,9 @@ case "${BUILD_DIR}" in
 esac
 
 rm -rf "${BUILD_DIR}/squashfs-root" "${BUILD_DIR}/gadget.snap"
+if (( preseed == 1 )) && [[ -z ${apparmor_features_dir} ]]; then
+    generate_apparmor_features || exit 1
+fi
 unsquashfs -no-progress -d "${BUILD_DIR}/squashfs-root" "${gadget_snap}"
 printf '%s\n' "${cmdline_extra}" \
   | tee "${BUILD_DIR}/squashfs-root/cmdline.extra" > /dev/null
