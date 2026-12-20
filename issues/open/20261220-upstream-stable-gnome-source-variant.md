@@ -94,10 +94,20 @@ using the `desktop/26` recipes and cached Resolute snaps.
   terminal shortcut and calculator snap desktop-name patches, and the
   session snap libproxy module-directory layout so
   libpxbackend-1.0.so loads.
+- Step 2 support modules built from the 51.2 lockfile: gnome-keyring
+  51.1, gcr4 4.4.1, libsecret 0.21.8.2, evolution-data-server 3.62.2,
+  gnome-online-accounts 3.58.1, msgraph 0.3.5, libgweather 4.6.0,
+  gweather-locations 2026.2, gnome-bluetooth 47.2, gnome-autoar 0.5.2,
+  libsoup 3.8.1 and libnotify 0.8.9. EDS soname bumps are covered, and
+  no missing shared libraries remain. The session snap adds
+  gweather-locations and EDS layout binds plus EDS/GOA D-Bus activation
+  apps/slots.
 - Known limitations: Ubuntu-only patch series not carried (authd/Yaru
   shell patches, control-center telemetry/insights panels, gsd locale
   and input-source patches, full gdm patch series); fprintd loses
   Canonical's TOD library; alsa-ucm-conf stays staged from Resolute.
+  Nautilus and gnome-terminal are still staged pending Step 3; glycin
+  and gdk-pixbuf are still staged pending Step 4.
 - Verification:
   - Default build (no `--upstream`) completed in 37s from the cached
     Resolute snaps; the seed matches the cached snap hashes and boots to
@@ -124,10 +134,16 @@ using the `desktop/26` recipes and cached Resolute snaps.
     unconfined `ubuntu_init` process still logs a libpxbackend load
     failure from the runtime GIO module path; that is outside the
     session snap namespace and tracked as a follow-up.
+  - Step 2 image built and booted: gnome-shell stays active, keyring owns
+    org.freedesktop.secrets, EDS sources/calendar/addressbook/prompter
+    and GOA/Identity D-Bus services activate, gweather Locations.bin and
+    EDS module layouts resolve in the session namespace, and there are no
+    missing-library errors for the Step 2 modules. Nautilus/gnome-terminal
+    patch audit for Step 3 is recorded separately.
 - All component repos are back on their base branches and clean; the
   `desktop/upstream-stable` commits remain intact.
-- Upstream snap commits: gnome-desktop-runtime `8a58fb1`,
-  ubuntu-desktop-session-snap `64b439e`, ubuntu-desktop-a11y `0a3569b`,
+- Upstream snap commits: gnome-desktop-runtime `276cfcd`,
+  ubuntu-desktop-session-snap `ac982e8`, ubuntu-desktop-a11y `0a3569b`,
   pipewire-snap `c6768d8`, accountsservice-snap `c5aed3e`, colord-snap
   `2cca7bd`, boltd-snap `47552a0`, fprintd-snap `91fae4d`, geoclue-snap
   `38a5a40`, provd-snap `55d6224`.

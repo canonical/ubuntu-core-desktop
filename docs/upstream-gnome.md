@@ -54,6 +54,13 @@ snap permissions-ID series, mutter snapd application-ID lookup, and the
 gsd terminal shortcut and calculator snap desktop-name patches. The
 session snap maps libproxy's module directory so libpxbackend loads.
 
+The runtime also builds the Step 2 support modules from the lockfile:
+gnome-keyring, gcr4, libsecret, evolution-data-server,
+gnome-online-accounts, msgraph, libgweather, gweather-locations,
+gnome-bluetooth, gnome-autoar, libsoup and libnotify. Nautilus,
+gnome-terminal, glycin and gdk-pixbuf remain staged from Resolute
+pending later steps.
+
 Other Ubuntu-only patch series are not carried: gnome-shell authd/Yaru
 patches, control-center telemetry/insights panels, gsd locale and
 input-source patches, and the full gdm patch series. fprintd uses
