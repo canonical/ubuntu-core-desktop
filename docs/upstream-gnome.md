@@ -49,9 +49,14 @@ recipe changes on that branch before building.
 
 The variant builds upstream GNOME 51 with the patches needed for the
 Ubuntu session, GSettings overrides, Yaru/GDM theme resources, gjs
-low-memory handling and the portal startup fix. Other Ubuntu-only patch
-series are not carried: gnome-shell authd/Yaru patches, control-center
-telemetry/insights panels, gsd media-keys and locale patches, and the
-full gdm patch series. fprintd uses upstream libfprint without
-Canonical's TOD library. `alsa-ucm-conf` remains staged from Resolute.
-See the component `desktop/upstream-stable` branch READMEs for details.
+low-memory handling, the portal startup fix, the xdg-desktop-portal
+snap permissions-ID series, mutter snapd application-ID lookup, and the
+gsd terminal shortcut and calculator snap desktop-name patches. The
+session snap maps libproxy's module directory so libpxbackend loads.
+
+Other Ubuntu-only patch series are not carried: gnome-shell authd/Yaru
+patches, control-center telemetry/insights panels, gsd locale and
+input-source patches, and the full gdm patch series. fprintd uses
+upstream libfprint without Canonical's TOD library. `alsa-ucm-conf`
+remains staged from Resolute. See the component
+`desktop/upstream-stable` branch READMEs for details.

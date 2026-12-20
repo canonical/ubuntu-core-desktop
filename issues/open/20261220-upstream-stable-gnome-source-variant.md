@@ -87,10 +87,17 @@ using the `desktop/26` recipes and cached Resolute snaps.
   gnome-shell-ubuntu-extensions 51 from Tenacious source. Built
   successfully. Non-GNOME support packages come from a filtered Resolute
   deb closure.
+- Restored Core Desktop confinement patches: xdg-desktop-portal 1.22.1
+  permissions-ID series (20 non-test patches from PR #1764) with the
+  re-adapted defer-backend-activation patch, mutter snapd socket
+  application-ID lookup with non-desktop fallback, gnome-settings-daemon
+  terminal shortcut and calculator snap desktop-name patches, and the
+  session snap libproxy module-directory layout so
+  libpxbackend-1.0.so loads.
 - Known limitations: Ubuntu-only patch series not carried (authd/Yaru
-  shell patches, control-center telemetry/insights panels, gsd media-keys
-  and locale patches, full gdm patch series); fprintd loses Canonical's
-  TOD library; alsa-ucm-conf stays staged from Resolute.
+  shell patches, control-center telemetry/insights panels, gsd locale
+  and input-source patches, full gdm patch series); fprintd loses
+  Canonical's TOD library; alsa-ucm-conf stays staged from Resolute.
 - Verification:
   - Default build (no `--upstream`) completed in 37s from the cached
     Resolute snaps; the seed matches the cached snap hashes and boots to
@@ -109,10 +116,18 @@ using the `desktop/26` recipes and cached Resolute snaps.
     `org.gnome.Shell@initial-setup.service` stays active, the
     initial-setup target is reached, and no shell JS errors or failed
     starts remain.
+  - After restoring the confinement patches, the upstream image was
+    rebuilt and booted. The initial-setup shell stays active, portals
+    start, libpxbackend resolves inside the session snap namespace, the
+    gsd terminal key schema is present, and no portal libpxbackend
+    errors or mutter snapd app-ID warnings remain. A separate
+    unconfined `ubuntu_init` process still logs a libpxbackend load
+    failure from the runtime GIO module path; that is outside the
+    session snap namespace and tracked as a follow-up.
 - All component repos are back on their base branches and clean; the
   `desktop/upstream-stable` commits remain intact.
-- Upstream snap commits: gnome-desktop-runtime `7741bb9`,
-  ubuntu-desktop-session-snap `92d5f02`, ubuntu-desktop-a11y `0a3569b`,
+- Upstream snap commits: gnome-desktop-runtime `8a58fb1`,
+  ubuntu-desktop-session-snap `64b439e`, ubuntu-desktop-a11y `0a3569b`,
   pipewire-snap `c6768d8`, accountsservice-snap `c5aed3e`, colord-snap
   `2cca7bd`, boltd-snap `47552a0`, fprintd-snap `91fae4d`, geoclue-snap
   `38a5a40`, provd-snap `55d6224`.
