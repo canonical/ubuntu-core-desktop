@@ -19,6 +19,7 @@
 # All build.sh output/scratch (disk images, signed model
 # assertions, customized snaps, unsquashed trees, etc.) lives here.
 /build/
+/build-upstream-*/
 
 # Lockfile that serializes QEMU runs: created by run-qemu.sh (and
 # historically by the pre-run-qemu.sh private launch wrappers).

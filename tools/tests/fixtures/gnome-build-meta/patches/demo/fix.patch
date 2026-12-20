@@ -1,0 +1,6 @@
+diff --git a/demo.c b/demo.c
+--- a/demo.c
++++ b/demo.c
+@@ -1 +1 @@
+-int old;
++int fixed;

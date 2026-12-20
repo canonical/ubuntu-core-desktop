@@ -1,0 +1,6 @@
+name: geoclue
+parts:
+  geoclue:
+    plugin: nil
+    stage-packages:
+      - geoclue-2.0

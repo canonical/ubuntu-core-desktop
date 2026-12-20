@@ -1,0 +1,7 @@
+name: fprintd
+parts:
+  fprintd:
+    plugin: nil
+    stage-packages:
+      - fprintd
+      - libfprint-2-2

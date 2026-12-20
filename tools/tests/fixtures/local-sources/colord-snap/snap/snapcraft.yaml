@@ -1,0 +1,7 @@
+name: colord
+parts:
+  colord:
+    plugin: meson
+    source: https://git.launchpad.net/ubuntu/+source/colord
+    stage-packages:
+      - colord

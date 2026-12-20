@@ -1,0 +1,5 @@
+name: ubuntu-desktop-session
+parts:
+  gnome-session-patched:
+    plugin: nil
+    source: https://download.gnome.org/sources/gnome-session/50/gnome-session-50.0.tar.xz

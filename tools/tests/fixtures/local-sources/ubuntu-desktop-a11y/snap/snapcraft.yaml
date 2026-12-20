@@ -1,0 +1,21 @@
+name: ubuntu-desktop-a11y
+parts:
+  a11y-stack:
+    plugin: nil
+    stage-packages:
+      - at-spi2-core
+      - at-spi2-common
+      - orca
+      - speech-dispatcher
+      - speech-dispatcher-espeak-ng
+      - libespeak-ng1
+      - espeak-ng-data
+      - gir1.2-wnck-3.0
+      - xkb-data
+      - python3-dasbus
+      - python3-gi
+      - gir1.2-atspi-2.0
+      - gir1.2-glib-2.0
+      - gir1.2-gtk-3.0
+      - gir1.2-pango-1.0
+      - libgirepository-2.0-0

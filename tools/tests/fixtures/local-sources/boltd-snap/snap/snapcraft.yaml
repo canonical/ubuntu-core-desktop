@@ -1,0 +1,6 @@
+name: bolt
+parts:
+  bolt:
+    plugin: nil
+    stage-packages:
+      - bolt

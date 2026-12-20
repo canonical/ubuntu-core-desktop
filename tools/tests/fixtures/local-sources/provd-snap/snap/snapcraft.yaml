@@ -1,0 +1,7 @@
+name: provd
+parts:
+  provd:
+    plugin: nil
+    override-build: |
+      apt-get download provd gnome-keyring
+      dpkg-deb -x provd_*.deb "$CRAFT_PART_INSTALL"

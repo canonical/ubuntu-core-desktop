@@ -1,0 +1,6 @@
+name: accountsservice
+parts:
+  accountsservice:
+    plugin: nil
+    stage-packages:
+      - accountsservice

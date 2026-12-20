@@ -1,0 +1,6 @@
+kind: meson
+
+sources:
+- kind: tar
+  url: gnome_downloads:gjs/1.90/gjs-1.90.2.tar.xz
+  ref: 4444444444444444444444444444444444444444444444444444444444444444

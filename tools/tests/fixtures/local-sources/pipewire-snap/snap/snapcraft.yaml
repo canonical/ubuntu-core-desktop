@@ -1,0 +1,9 @@
+name: pipewire
+parts:
+  pipewire:
+    plugin: nil
+    stage-packages:
+      - pipewire-bin
+      - pipewire-pulse
+      - wireplumber
+      - alsa-ucm-conf

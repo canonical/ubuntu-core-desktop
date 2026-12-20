@@ -1,0 +1,63 @@
+# Add --upstream stable variant building GNOME snaps from source
+
+## Impact / Priority
+
+Priority: Low for end users, Medium for development. The default image
+build from Resolute binary packages is unchanged. This work adds a
+separate developer image variant that builds the GNOME component snaps
+from upstream source, so newer GNOME releases can be tested before they
+reach the Ubuntu archive. A failure in the variant does not affect the
+existing build.
+
+## Context
+
+`build.sh` assembles the GNOME image from component snaps in `snaps/`.
+`build-snaps.sh` builds any component cloned in `local-sources/` and
+downloads the rest from the `desktop-26-latest` releases. The GNOME
+runtime snap stages most of GNOME from Resolute packages; gjs and
+xdg-desktop-portal are rebuilt from Ubuntu source with project patches.
+The session snap already builds `gnome-session` from a pinned tarball.
+
+The upstream variant must not change the `desktop/26` branches. Each
+changed repository gets a `desktop/upstream-stable` branch forked from
+`desktop/26` (or `main` for the provider snaps). The default build keeps
+using the `desktop/26` recipes and cached Resolute snaps.
+
+## Requirements
+
+- Add `build.sh --upstream stable` for `--desktop gnome`.
+- Resolve the latest stable `gnome-build-meta` tag using the GNOME
+  GitLab Tags API and semantic version ordering, not timestamps.
+- Use gnome-build-meta as the compatibility manifest: read the exact
+  module versions, source refs, patches, build flags and dependency
+  order from the selected manifest instead of choosing module versions
+  independently.
+- Build all GNOME component snaps from upstream source on their
+  `desktop/upstream-stable` branches: gnome-desktop-runtime,
+  ubuntu-desktop-session-snap, ubuntu-desktop-a11y, pipewire-snap, and
+  the accountsservice, provd, fprintd, boltd, geoclue and colord
+  provider snaps.
+- Keep the default build without `--upstream` unchanged. Use separate
+  default snap and build directories for the upstream variant.
+- Use the existing `ubuntu-core-desktop-26-amd64.json` model unchanged;
+  local snap paths override model channels.
+- Verify the default Resolute build still builds and boots at the end.
+
+## Plan
+
+- Add `tools/gnome-upstream-resolve.py` to resolve the manifest tag and
+  emit a lockfile with module refs, flags, patches and build order.
+- Wire `--upstream stable` through `build.sh`, `build-snaps.sh` and
+  `build-snap.sh`, building from the `desktop/upstream-stable` branch
+  tree without changing the checked-out branch.
+- Convert each GNOME snap recipe on its `desktop/upstream-stable` branch
+  to build its upstream modules from the lockfile.
+- Add the issue file and docs on the `desktop/upstream-stable` branch of
+  `ubuntu-core-desktop`.
+- Verify: resolver tests, default build regression, upstream build and
+  boot, and clean `desktop/26` branches.
+
+## Progress
+
+- Created `desktop/upstream-stable` branches in the changed repositories.
+- Work in progress.

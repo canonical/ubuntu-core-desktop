@@ -84,6 +84,13 @@ Optional:
                               passed on the command line is filled in
                               from here, after build-snaps.sh has
                               built or downloaded whatever is missing.
+  --upstream <target>         Build the GNOME component snaps from their
+                              desktop/upstream-stable branches using
+                              tools/gnome-upstream-resolve.py (only
+                              'stable' is supported, and only with
+                              --desktop gnome). Unless overridden, uses
+                              snaps/upstream-stable and
+                              build-upstream-stable.
   --no-build-snaps            Do not populate the snap cache and do not
                               fill in defaults: every snap path must be
                               passed explicitly (the CI image workflows
@@ -1749,9 +1756,12 @@ preseed_sign_key=""
 apparmor_features_dir=""
 snap_revisions=()
 snaps_dir="snaps"
+snaps_dir_explicit=0
 build_snaps=1
 no_pkgproxy=0
 allow_store_asserted_snaps=0
+upstream=""
+build_dir_explicit=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -1777,10 +1787,11 @@ while [[ $# -gt 0 ]]; do
         --network-manager-snap) network_manager_snap="$2"; shift 2 ;;
         --kde-session-snap) kde_session_snap="$2"; shift 2 ;;
         --kde-plasma-snap) kde_plasma_snap="$2"; shift 2 ;;
-        --build-dir) build_dir="$2"; shift 2 ;;
+        --build-dir) build_dir="$2"; build_dir_explicit=1; shift 2 ;;
         --image-size) image_size="$2"; shift 2 ;;
         --seed-size) seed_size="$2"; shift 2 ;;
-        --snaps-dir) snaps_dir="$2"; shift 2 ;;
+        --snaps-dir) snaps_dir="$2"; snaps_dir_explicit=1; shift 2 ;;
+        --upstream) upstream="$2"; shift 2 ;;
         --no-build-snaps) build_snaps=0; shift ;;
         --no-pkgproxy) no_pkgproxy=1; shift ;;
         --minimal) minimal=1; shift ;;
@@ -1798,6 +1809,36 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+# --upstream selects the source-built GNOME variant. It is only valid for
+# the GNOME desktop, and defaults to separate snap/build directories so
+# the variant never overwrites the default build cache or output.
+if [[ -n ${upstream} ]]; then
+    case "${desktop}" in
+        gnome) ;;
+        "")
+            echo "--upstream is only valid with --desktop gnome." >&2
+            exit 1
+            ;;
+        *)
+            echo "--upstream is only valid with --desktop gnome (not '${desktop}')." >&2
+            exit 1
+            ;;
+    esac
+    case "${upstream}" in
+        stable) ;;
+        *)
+            echo "Invalid --upstream '${upstream}' (only 'stable' is supported)." >&2
+            exit 1
+            ;;
+    esac
+    if [[ ${snaps_dir_explicit} == 0 ]]; then
+        snaps_dir="snaps/upstream-stable"
+    fi
+    if [[ ${build_dir_explicit} == 0 ]]; then
+        build_dir="build-upstream-stable"
+    fi
+fi
 
 # --build-dir is either a simple directory name under the project root
 # (the local wrappers' convention) or an absolute path: the arm64 CI
@@ -2105,7 +2146,18 @@ if [[ ${build_snaps} == 1 ]]; then
     # The fakeroot re-exec must not run this: the outer invocation has
     # already populated the cache, and snapcraft must not run as root.
     if [[ -z ${FAKEROOTKEY:-} ]]; then
-        "${script_dir}/build-snaps.sh" --desktop "${desktop}" --snaps-dir "${snaps_dir}"
+        build_snaps_args=(--desktop "${desktop}" --snaps-dir "${snaps_dir}")
+        if [[ -n ${upstream} ]]; then
+            upstream_lock_dir="${snaps_dir}/.build-state/gnome-upstream"
+            "${script_dir}/tools/gnome-upstream-resolve.py" \
+                --target "${upstream}" \
+                --output-dir "${upstream_lock_dir}"
+            build_snaps_args+=(
+                --upstream "${upstream}"
+                --upstream-lock-dir "${upstream_lock_dir}"
+            )
+        fi
+        "${script_dir}/build-snaps.sh" "${build_snaps_args[@]}"
     fi
 
     [[ -n ${base_snap} ]]   || base_snap="${snaps_dir}/core26-desktop-variant.snap"

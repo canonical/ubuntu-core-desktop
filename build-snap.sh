@@ -4,11 +4,18 @@
 # from its source tree.
 #
 #   ./build-snap.sh <component> [--force] [--snaps-dir DIR] [--source-dir DIR]
+#                   [--source-branch BRANCH] [--upstream-lock-dir DIR]
 #   ./build-snap.sh --list          # component names, one per line
 #   ./build-snap.sh --table         # the raw component table
 #
 # A component's source tree is local-sources/<component> by default (clone
 # it there to work on it); --source-dir points somewhere else.
+#
+# With --source-branch, the committed tree of that branch is exported with
+# git archive to <snaps-dir>/.build-state/upstream-src/<component>, the
+# --upstream-lock-dir contents are copied into <staging>/upstream/, and
+# .craft-version is written with the short branch commit. The source
+# checkout is never switched or modified.
 #
 # The table in component_table() describes what each component is and where
 # its prebuilt snap comes from; the recipe for building it lives in its
@@ -65,7 +72,7 @@ EOF
 }
 
 usage() {
-    sed -n '3,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '3,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 meta_field() {
@@ -158,6 +165,29 @@ snapshot() {
     } | sha256sum | cut -d' ' -f1
 }
 
+# Upstream builds stage a committed branch tree instead of building the
+# working checkout. Hash the script, the branch commit, and the resolved
+# lock directory contents so changed refs or lock data force a rebuild.
+snapshot_branch() {
+    local dir=$1 branch=$2 lock_dir=$3 commit
+    commit="$(git -C "${dir}" rev-parse --verify "refs/heads/${branch}^{commit}")"
+    {
+        printf 'script %s\n' "$(sha256sum "${BASH_SOURCE[0]}" | cut -d' ' -f1)"
+        printf 'branch %s\n' "${branch}"
+        printf 'commit %s\n' "${commit}"
+        if [[ -d ${lock_dir} ]]; then
+            (
+                cd "${lock_dir}"
+                find . -type f -print0 | LC_ALL=C sort -z |
+                    while IFS= read -r -d '' f; do
+                        printf '%s ' "${f}"
+                        sha256sum < "${f}" 2>/dev/null || printf 'unreadable\n'
+                    done
+            )
+        fi
+    } | sha256sum | cut -d' ' -f1
+}
+
 # --- Cleanup ----------------------------------------------------------
 
 # Four components declare `base: core26-desktop`, a base name snapcraft's
@@ -209,6 +239,8 @@ component=""
 force=0
 snaps_dir="snaps"
 source_dir=""
+source_branch=""
+upstream_lock_dir=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -218,6 +250,8 @@ while [[ $# -gt 0 ]]; do
         --force) force=1; shift ;;
         --snaps-dir) snaps_dir="$2"; shift 2 ;;
         --source-dir) source_dir="$2"; shift 2 ;;
+        --source-branch) source_branch="$2"; shift 2 ;;
+        --upstream-lock-dir) upstream_lock_dir="$2"; shift 2 ;;
         -*) echo "Unknown flag: $1" >&2; exit 1 ;;
         *)
             if [[ -n ${component} ]]; then
@@ -234,6 +268,16 @@ if [[ -z ${component} ]]; then
     exit 1
 fi
 
+if [[ -n ${source_branch} ]]; then
+    if [[ -z ${upstream_lock_dir} ]]; then
+        echo "--source-branch requires --upstream-lock-dir <dir>." >&2
+        exit 1
+    fi
+elif [[ -n ${upstream_lock_dir} ]]; then
+    echo "--upstream-lock-dir requires --source-branch <branch>." >&2
+    exit 1
+fi
+
 local_name="$(meta_field "${component}" 5)" || {
     echo "Unknown component '${component}'. Try './build-snap.sh --list'." >&2
     exit 1
@@ -242,6 +286,9 @@ local_name="$(meta_field "${component}" 5)" || {
 [[ ${snaps_dir} = /* ]] || snaps_dir="${here}/${snaps_dir}"
 [[ -n ${source_dir} ]] || source_dir="local-sources/${component}"
 [[ ${source_dir} = /* ]] || source_dir="${here}/${source_dir}"
+if [[ -n ${upstream_lock_dir} && ${upstream_lock_dir} != /* ]]; then
+    upstream_lock_dir="${here}/${upstream_lock_dir}"
+fi
 
 if [[ ! -d ${source_dir} ]]; then
     echo "No source tree for '${component}' at ${source_dir}" >&2
@@ -250,13 +297,33 @@ if [[ ! -d ${source_dir} ]]; then
     exit 1
 fi
 
+branch_commit=""
+branch_short=""
+if [[ -n ${source_branch} ]]; then
+    if ! git -C "${source_dir}" rev-parse --git-dir >/dev/null 2>&1; then
+        echo "ERROR: --source-branch requires ${source_dir} to be a git repository." >&2
+        exit 1
+    fi
+    if ! branch_commit="$(git -C "${source_dir}" rev-parse --verify --quiet \
+        "refs/heads/${source_branch}^{commit}")"; then
+        echo "ERROR: branch '${source_branch}' not found in ${source_dir}." >&2
+        exit 1
+    fi
+    if [[ ! -d ${upstream_lock_dir} ]]; then
+        echo "ERROR: upstream lock directory not found: ${upstream_lock_dir}" >&2
+        exit 1
+    fi
+    branch_short="$(git -C "${source_dir}" rev-parse --short "${branch_commit}")"
+fi
+
 # A clone on the wrong branch builds something that does not match the
 # published snap. The default branch is right for most components, but not
 # all of them (ubuntu-desktop-provision's default is main while CI builds
 # desktop/26), and a feature branch is a legitimate choice, so warn rather
-# than fail.
+# than fail. With --source-branch the branch is explicit, so skip this.
 expected_branch="$(meta_field "${component}" 7 || true)"
-if [[ -n ${expected_branch} ]] && git -C "${source_dir}" rev-parse --git-dir >/dev/null 2>&1; then
+if [[ -z ${source_branch} && -n ${expected_branch} ]] &&
+   git -C "${source_dir}" rev-parse --git-dir >/dev/null 2>&1; then
     actual_branch="$(git -C "${source_dir}" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
     if [[ -n ${actual_branch} && ${actual_branch} != HEAD && ${actual_branch} != "${expected_branch}" ]]; then
         echo "warning: ${component} is checked out on '${actual_branch}' but CI builds it from '${expected_branch}'" >&2
@@ -268,20 +335,41 @@ mkdir -p "${snaps_dir}/.build-state"
 stamp="${snaps_dir}/.build-state/${component}"
 target="${snaps_dir}/${local_name}"
 
-current="$(snapshot "${source_dir}")"
+if [[ -n ${source_branch} ]]; then
+    current="$(snapshot_branch "${source_dir}" "${source_branch}" "${upstream_lock_dir}")"
+else
+    current="$(snapshot "${source_dir}")"
+fi
 if [[ ${force} == 0 && -f ${target} && -f ${stamp} ]] &&
    [[ "$(cat "${stamp}")" == "${current}" ]]; then
     echo "==> ${component}: unchanged, using ${snaps_dir#"${here}/"}/${local_name}"
     exit 0
 fi
 
-echo "==> ${component}: building from ${source_dir#"${here}/"}"
+if [[ -n ${source_branch} ]]; then
+    echo "==> ${component}: building ${source_branch} from ${source_dir#"${here}/"}"
+else
+    echo "==> ${component}: building from ${source_dir#"${here}/"}"
+fi
+
+build_tree="${source_dir}"
+if [[ -n ${source_branch} ]]; then
+    staging="${snaps_dir}/.build-state/upstream-src/${component}"
+    rm -rf "${staging}"
+    mkdir -p "${staging}"
+    git -C "${source_dir}" archive --format=tar "${branch_commit}" |
+        tar -x -C "${staging}"
+    mkdir -p "${staging}/upstream"
+    cp -a "${upstream_lock_dir}/." "${staging}/upstream/"
+    printf '%s\n' "${branch_short}" > "${staging}/.craft-version"
+    build_tree="${staging}"
+fi
 
 # Remove stale top-level build outputs before rebuilding.  Some recipes
 # produce a versioned snap and refuse to overwrite an existing file (for
 # example core-base-desktop's build-variant.sh), so leftovers from an
 # earlier build would otherwise break a rebuild after a stamp change.
-find "${source_dir}" -maxdepth 1 -type f -name '*.snap' -delete
+find "${build_tree}" -maxdepth 1 -type f -name '*.snap' -delete
 
 # Marker for "which .snap files did this build produce": anything older
 # than this is a leftover from an earlier run.
@@ -289,11 +377,11 @@ marker="${snaps_dir}/.build-state/.marker-${component}"
 : > "${marker}"
 sleep 1   # make sure a same-second write is still newer than the marker
 
-SNAP_PROJECT_DIR="${source_dir}"
+SNAP_PROJECT_DIR="${build_tree}"
 SNAP_BUILD_STARTED=1
 
 recipe="build_${component//-/_}"
-cd "${source_dir}"
+cd "${build_tree}"
 if declare -F "${recipe}" >/dev/null; then
     "${recipe}"
 else

@@ -1,0 +1,23 @@
+name: gnome-desktop-runtime
+parts:
+  desktop-content:
+    plugin: nil
+    stage-packages:
+      - gjs
+      - gnome-session
+      - colord
+      - bolt
+      - pipewire-bin
+      - wireplumber
+      - gnome-terminal
+      - gnome-keyring
+      - gkbd-capplet
+      - libgck-1-0
+      - libgcr-base-3-1
+      - xkb-data
+      - alsa-ucm-conf
+      - libnma0
+      - xbrlapi
+      - ubuntu-session
+      - ibus
+      - gnome-shell-extension-ubuntu-dock
