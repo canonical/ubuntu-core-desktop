@@ -80,5 +80,26 @@ using the `desktop/26` recipes and cached Resolute snaps.
 - `ubuntu-desktop-a11y` builds at-spi2-core 2.62.2, orca 51.2,
   speech-dispatcher 0.12.1, espeak-ng 1.52.0 and xkeyboard-config 2.49
   from upstream source. Built successfully.
-- Remaining snap agent in progress: gnome-desktop-runtime.
-- Default-build regression and upstream image verification pending.
+- `gnome-desktop-runtime` builds the GNOME 51 shell stack from the
+  lockfile: wayland 1.26.0, glib 2.90.2, gtk 4.24.2, gjs 1.90.2, mutter
+  51.2, gnome-shell 51.2, gnome-session 51.0, gnome-control-center
+  51.2.1, gdm 51.2, portals, gvfs, tinysparql and localsearch, plus
+  gnome-shell-ubuntu-extensions 51 from Tenacious source. Built
+  successfully. Non-GNOME support packages come from a filtered Resolute
+  deb closure.
+- Known limitations: Ubuntu-only patch series not carried (authd/Yaru
+  shell patches, control-center telemetry/insights panels, gsd media-keys
+  and locale patches, full gdm patch series); fprintd loses Canonical's
+  TOD library; alsa-ucm-conf stays staged from Resolute.
+- Verification:
+  - Default build (no `--upstream`) completed in 37s from the cached
+    Resolute snaps; the seed matches the cached snap hashes and boots to
+    GDM/graphical.target.
+  - `--upstream stable` resolved gnome-build-meta `51.2` and built the
+    image in 1m44s from the upstream snap cache; the seed matches the
+    upstream snap hashes.
+  - Upstream boot reaches GDM/graphical.target, but
+    `org.gnome.Shell@initial-setup.service` fails to stay up. Debugging
+    the shell startup failure in progress.
+- All component repos are back on their base branches; the
+  `desktop/upstream-stable` commits remain intact.
