@@ -98,8 +98,21 @@ using the `desktop/26` recipes and cached Resolute snaps.
   - `--upstream stable` resolved gnome-build-meta `51.2` and built the
     image in 1m44s from the upstream snap cache; the seed matches the
     upstream snap hashes.
-  - Upstream boot reaches GDM/graphical.target, but
-    `org.gnome.Shell@initial-setup.service` fails to stay up. Debugging
-    the shell startup failure in progress.
-- All component repos are back on their base branches; the
+  - First upstream boot reached GDM/graphical.target, but
+    `org.gnome.Shell@initial-setup.service` failed to stay up. Root
+    causes: the runtime snap was missing the GUdev-1.0 and Gly-2 GI
+    typelibs, and the session-modes patch called
+    `global.set_debug_flags()` without the matching C implementation.
+    Fixed in `gnome-desktop-runtime` commit `7741bb9` by adding the
+    typelibs to the Resolute support closure and porting the Ubuntu
+    debug-flags patch. After rebuilding the runtime snap and image,
+    `org.gnome.Shell@initial-setup.service` stays active, the
+    initial-setup target is reached, and no shell JS errors or failed
+    starts remain.
+- All component repos are back on their base branches and clean; the
   `desktop/upstream-stable` commits remain intact.
+- Upstream snap commits: gnome-desktop-runtime `7741bb9`,
+  ubuntu-desktop-session-snap `92d5f02`, ubuntu-desktop-a11y `0a3569b`,
+  pipewire-snap `c6768d8`, accountsservice-snap `c5aed3e`, colord-snap
+  `2cca7bd`, boltd-snap `47552a0`, fprintd-snap `91fae4d`, geoclue-snap
+  `38a5a40`, provd-snap `55d6224`.

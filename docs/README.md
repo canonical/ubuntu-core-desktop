@@ -26,6 +26,8 @@ How much to read depends on the job:
   stays accurate; copied into Mattermost when needed). Start here.
 - building.md — build an Ubuntu Core Desktop image from cached snaps
   (default, fast) or from source; test it in QEMU.
+- upstream-gnome.md — the `--upstream stable` variant that builds the
+  GNOME snaps from upstream source using gnome-build-meta.
 - workshop.md — the same builds and QEMU runs inside a Canonical
   Workshop container, with the host-resource grants they need.
 - building-kde.md — the KDE image: prebuilt releases and KDE-specific
