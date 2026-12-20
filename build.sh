@@ -677,6 +677,11 @@ connections.extend([
      f"{session}:dbus-gnome-shell-screencast"),
     (f"{session}:dbus-gnome-mutter-screencast-client",
      f"{session}:dbus-gnome-mutter-screencast"),
+    # Nautilus 51 serves the GNOME FileChooser portal backend; the
+    # confined portal frontend needs the explicit same-snap client edge
+    # to org.gnome.Nautilus (the dbus interface denies auto-connection).
+    (f"{session}:dbus-gnome-nautilus-client",
+     f"{session}:dbus-gnome-nautilus"),
     (f"{session}:dbus-portal-impl-gtk",
      f"{session}:dbus-freedesktop-impl-portal-gtk"),
     (f"{session}:dbus-portal-permission-store",
