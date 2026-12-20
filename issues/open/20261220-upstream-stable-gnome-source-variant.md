@@ -109,11 +109,18 @@ using the `desktop/26` recipes and cached Resolute snaps.
   same-snap dbus-gnome-nautilus connection. xdg-desktop-portal 1.22.1
   fixes validate permissions IDs in AddFull/AddNamedFull and support
   O_PATH fds for snap FileTransfer.
+- Step 4 built glycin 2.2.6 (loaders, libglycin, libglycin-gtk4,
+  thumbnailer) and gdk-pixbuf 2.44.8 with the builtin glycin loader
+  (19 formats, no external loader modules). The session snap drops the
+  gdk-pixbuf loader cache/query path and maps
+  /usr/bin/glycin-thumbnailer so Files thumbnails generate. A small
+  glycin patch pins jpegxl crates to Resolute's libjxl 0.11.1.
 - Known limitations: Ubuntu-only patch series not carried (authd/Yaru
   shell patches, control-center telemetry/insights panels, gsd locale
   and input-source patches, full gdm patch series); fprintd loses
   Canonical's TOD library; alsa-ucm-conf stays staged from Resolute.
-  glycin and gdk-pixbuf are still staged pending Step 4.
+  Glycin's bwrap user-namespace sandbox is denied by snap AppArmor, so
+  glycin falls back to unsandboxed decoding (rendering works).
 - Verification:
   - Default build (no `--upstream`) completed in 37s from the cached
     Resolute snaps; the seed matches the cached snap hashes and boots to
@@ -152,10 +159,16 @@ using the `desktop/26` recipes and cached Resolute snaps.
     drop from Files into gnome-text-editor succeeded through FileTransfer
     and displayed the file content. No invalid app name, NotAllowed,
     Nautilus ontology, missing-library or portal errors remained.
+  - Step 4 image built and booted: shell icons/wallpapers/UI assets
+    render; PNG, JPEG, SVG and WebP thumbnails generate and display in
+    Files (thumbnails cached under the session snap common cache); no
+    missing-loader, gdk-pixbuf or glycin load errors. Glycin bwrap
+    userns creation is AppArmor-denied and falls back to unsandboxed
+    decoding with a warning.
 - All component repos are back on their base branches and clean; the
   `desktop/upstream-stable` commits remain intact.
-- Upstream snap commits: gnome-desktop-runtime `64fdb74`,
-  ubuntu-desktop-session-snap `eba535a`, ubuntu-desktop-a11y `0a3569b`,
+- Upstream snap commits: gnome-desktop-runtime `accb9e6`,
+  ubuntu-desktop-session-snap `68b1e50`, ubuntu-desktop-a11y `0a3569b`,
   pipewire-snap `c6768d8`, accountsservice-snap `c5aed3e`, colord-snap
   `2cca7bd`, boltd-snap `47552a0`, fprintd-snap `91fae4d`, geoclue-snap
   `38a5a40`, provd-snap `55d6224`.

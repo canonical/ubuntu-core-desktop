@@ -60,7 +60,10 @@ gnome-online-accounts, msgraph, libgweather, gweather-locations,
 gnome-bluetooth, gnome-autoar, libsoup and libnotify, plus Step 3's
 nautilus 51.2 and gnome-terminal 3.60.0 with no Ubuntu patches. Nautilus
 serves the FileChooser portal backend through the confined session snap.
-Glycin and gdk-pixbuf remain staged from Resolute pending Step 4.
+Step 4 builds glycin 2.2.6 and gdk-pixbuf 2.44.8 with the builtin glycin
+loader; the session snap maps the glycin thumbnailer for Files. Glycin's
+bwrap sandbox is denied by snap confinement, so image loaders run
+unsandboxed after its fallback warning.
 
 Other Ubuntu-only patch series are not carried: gnome-shell authd/Yaru
 patches, control-center telemetry/insights panels, gsd locale and
