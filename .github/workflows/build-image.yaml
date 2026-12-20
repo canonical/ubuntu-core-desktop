@@ -46,7 +46,7 @@ jobs:
           # Every component, including the core26-desktop BASE, comes from
           # its repo's desktop-26-latest release; the base is the
           # desktop-variant build from canonical/core-base-desktop's
-          # build-snap-variant workflow, and the five provider snaps come
+          # build-snap-variant workflow, and the provider snaps come
           # from their own repos.
           for i in $(seq 1 15); do
             ok=1
@@ -60,6 +60,7 @@ jobs:
                         canonical/fprintd-snap \
                         canonical/boltd-snap \
                         canonical/geoclue-snap \
+                        canonical/colord-snap \
                         canonical/ubuntu-desktop-a11y \
                         canonical/distrobox-snap \
                         canonical/ubuntu-toolbox-seed \
@@ -83,6 +84,7 @@ jobs:
             canonical/fprintd-snap:fprintd.snap:fprintd.snap \
             canonical/boltd-snap:bolt.snap:bolt.snap \
             canonical/geoclue-snap:geoclue.snap:geoclue.snap \
+            canonical/colord-snap:colord.snap:colord.snap \
             canonical/ubuntu-desktop-a11y:ubuntu-desktop-a11y.snap:ubuntu-desktop-a11y.snap \
             canonical/distrobox-snap:distrobox.snap:distrobox.snap \
             canonical/ubuntu-toolbox-seed:ubuntu-toolbox-seed.snap:ubuntu-toolbox-seed.snap \
@@ -97,7 +99,7 @@ jobs:
           # Desktop-variant core26-desktop base, built by
           # canonical/core-base-desktop's build-snap-variant workflow on
           # desktop/26. The variant carries the desktop rootfs/GNOME
-          # integration while AccountsService/provd/fprintd/bolt/geoclue
+          # integration while AccountsService/provd/fprintd/bolt/geoclue/colord
           # live in the provider snaps above (udisks2/upower stay store
           # snaps from the model).
           ci/gh-retry.sh release download desktop-26-latest -R canonical/core-base-desktop \
@@ -297,6 +299,7 @@ jobs:
             --snap snaps/fprintd.snap \
             --snap snaps/bolt.snap \
             --snap snaps/geoclue.snap \
+            --snap snaps/colord.snap \
             --snap snaps/ubuntu-desktop-a11y.snap \
             --snap snaps/ubuntu-desktop-session.snap \
             --snap snaps/gnome-desktop-runtime.snap \
@@ -493,7 +496,7 @@ jobs:
         # Thin-variant build: --base-snap is the desktop-variant
         # core26-desktop (built from desktop/26 by core-base-desktop's
         # build-snap-variant workflow), and the five
-        # provider snaps (accountsservice/provd/fprintd/bolt/geoclue) are
+        # provider snaps (accountsservice/provd/fprintd/bolt/geoclue/colord) are
         # seeded explicitly so build.sh's baked gadget.yaml connections
         # to their slots resolve at seed time. udisks2/upower remain
         # store snaps pulled in via the model.
@@ -516,6 +519,7 @@ jobs:
             --snap snaps/fprintd.snap \
             --snap snaps/bolt.snap \
             --snap snaps/geoclue.snap \
+            --snap snaps/colord.snap \
             --snap snaps/ubuntu-desktop-a11y.snap \
             --snap snaps/ubuntu-desktop-session.snap \
             --snap snaps/gnome-desktop-runtime.snap \
@@ -767,6 +771,7 @@ jobs:
               canonical/fprintd-snap:fprintd-arm64.snap \
               canonical/boltd-snap:bolt-arm64.snap \
               canonical/geoclue-snap:geoclue-arm64.snap \
+              canonical/colord-snap:colord-arm64.snap \
               canonical/ubuntu-desktop-a11y:ubuntu-desktop-a11y-arm64.snap \
               canonical/distrobox-snap:distrobox-arm64.snap \
               chris-bainbridge/ubuntu-desktop-provision:ubuntu-desktop-init-arm64.snap
@@ -808,6 +813,7 @@ jobs:
             canonical/fprintd-snap:fprintd-arm64.snap:fprintd.snap \
             canonical/boltd-snap:bolt-arm64.snap:bolt.snap \
             canonical/geoclue-snap:geoclue-arm64.snap:geoclue.snap \
+            canonical/colord-snap:colord-arm64.snap:colord.snap \
             canonical/ubuntu-desktop-a11y:ubuntu-desktop-a11y-arm64.snap:ubuntu-desktop-a11y.snap \
             canonical/distrobox-snap:distrobox-arm64.snap:distrobox.snap \
             chris-bainbridge/ubuntu-desktop-provision:ubuntu-desktop-init-arm64.snap:ubuntu-desktop-init.snap
@@ -1010,6 +1016,7 @@ jobs:
             --snap snaps/fprintd.snap \
             --snap snaps/bolt.snap \
             --snap snaps/geoclue.snap \
+            --snap snaps/colord.snap \
             --snap snaps/ubuntu-desktop-a11y.snap \
             --snap snaps/ubuntu-desktop-session.snap \
             --snap snaps/gnome-desktop-runtime.snap \

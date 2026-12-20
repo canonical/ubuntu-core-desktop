@@ -572,6 +572,21 @@ connections.extend([
     (f"{session}:geoclue", "geoclue:geoclue"),
     ("geoclue:network", "system:network"),
     ("geoclue:avahi-observe", "dVK2PZeOLKA7vf1WPCap9F8luxTk9Oll:avahi-observe"),
+    # colord provider snap: the session's colord plug (gnome-shell,
+    # gsd-color, colord-session, gnome-control-center) connects to the
+    # provider's slot; the daemon needs hardware observation, raw USB
+    # for colorimeters, and polkit for its action XML. The session's
+    # colord-icc-profiles content plug mounts the provider's exported
+    # ICC profiles directory (bound at /var/lib/colord/icc by the
+    # session layout), and the snap's own colormgr CLI connects through
+    # colord-client.
+    (f"{session}:colord", "colord:colord"),
+    (f"{session}:colord-icc-profiles", "colord:colord-icc-profiles"),
+    ("colord:colord-client", "colord:colord"),
+    ("colord:hardware-observe", "system:hardware-observe"),
+    ("colord:raw-usb", "system:raw-usb"),
+    ("colord:polkit", "system:polkit"),
+    ("colord:home", "system:home"),
     # Accessibility provider snap: the image's ONE org.a11y.Bus
     # activation source (assert_single_a11y_bus_provider). dbus slots
     # are deny-auto-connection in the base declaration, so every edge
@@ -797,8 +812,8 @@ with open(path, "w", encoding="utf-8") as f:
 PYEOF
 }
 
-# The GNOME gadget connections reference six locally-provided provider
-# snaps (accountsservice/provd/fprintd/bolt/geoclue/ubuntu-desktop-a11y;
+# The GNOME gadget connections reference seven locally-provided provider
+# snaps (accountsservice/provd/fprintd/bolt/geoclue/colord/ubuntu-desktop-a11y;
 # udisks2/upower come from the model). If one of them is missing from
 # --snap, its baked connection entries can never resolve at seed time
 # and the provider-side grants silently vanish from the generated
@@ -820,7 +835,7 @@ require_provider_snaps() {
         provided+=" ${name} "
     done
     local missing=()
-    for name in accountsservice provd fprintd bolt geoclue \
+    for name in accountsservice provd fprintd bolt geoclue colord \
                 ubuntu-desktop-a11y; do
         [[ ${provided} == *" ${name} "* ]] || missing+=("$name")
     done
@@ -832,7 +847,7 @@ require_provider_snaps() {
         echo "(see .github/workflows/build-image.yaml 'Build image'):" >&2
         echo "  --snap .../accountsservice.snap --snap .../provd.snap \\" >&2
         echo "    --snap .../fprintd.snap --snap .../bolt.snap \\" >&2
-        echo "    --snap .../geoclue.snap \\" >&2
+        echo "    --snap .../geoclue.snap --snap .../colord.snap \\" >&2
         echo "    --snap .../ubuntu-desktop-a11y.snap" >&2
         echo "(the local go-build wrapper resolves all of these from the" >&2
         echo "source repos' build outputs; CI downloads them from each" >&2
@@ -2099,7 +2114,7 @@ if [[ ${build_snaps} == 1 ]]; then
 
     case "${desktop}" in
         gnome)
-            for want in accountsservice provd fprintd bolt geoclue \
+            for want in accountsservice provd fprintd bolt geoclue colord \
                         ubuntu-desktop-a11y ubuntu-desktop-session \
                         gnome-desktop-runtime pipewire distrobox \
                         ubuntu-desktop-init; do
@@ -2540,7 +2555,7 @@ fi
 # Username-dependent tree edits start below (sudoers.d entry, then the
 # extrausers seeding). Before any of them is written, reject --user
 # values that collide with what the image already contains: names of
-# baked system identities (gdm/colord/geoclue/pipewire/rtkit, sddm via
+# baked system identities (gdm/geoclue/pipewire/rtkit, sddm via
 # its sysusers.d entry, stock accounts) and uid/gid 1000 or the
 # 100000-165535 subuid/subgid range the first account is expected to
 # claim. The syntax check above ran before the tree existed; these need

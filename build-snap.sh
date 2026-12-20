@@ -50,6 +50,7 @@ provd-snap|canonical/provd-snap|desktop-26-latest|provd.snap|provd.snap|gnome|ma
 fprintd-snap|canonical/fprintd-snap|desktop-26-latest|fprintd.snap|fprintd.snap|gnome|main
 boltd-snap|canonical/boltd-snap|desktop-26-latest|bolt.snap|bolt.snap|gnome|main
 geoclue-snap|canonical/geoclue-snap|desktop-26-latest|geoclue.snap|geoclue.snap|gnome|main
+colord-snap|canonical/colord-snap|desktop-26-latest|colord.snap|colord.snap|gnome|main
 ubuntu-desktop-a11y|canonical/ubuntu-desktop-a11y|desktop-26-latest|ubuntu-desktop-a11y.snap|ubuntu-desktop-a11y.snap|gnome|desktop/26
 ubuntu-desktop-session-snap|canonical/ubuntu-desktop-session-snap|desktop-26-latest|ubuntu-desktop-session.snap|ubuntu-desktop-session.snap|gnome|desktop/26
 gnome-desktop-runtime|canonical/gnome-desktop-runtime|desktop-26-latest|gnome-desktop-runtime.snap|gnome-desktop-runtime.snap|gnome|desktop/26
