@@ -57,9 +57,10 @@ session snap maps libproxy's module directory so libpxbackend loads.
 The runtime also builds the Step 2 support modules from the lockfile:
 gnome-keyring, gcr4, libsecret, evolution-data-server,
 gnome-online-accounts, msgraph, libgweather, gweather-locations,
-gnome-bluetooth, gnome-autoar, libsoup and libnotify. Nautilus,
-gnome-terminal, glycin and gdk-pixbuf remain staged from Resolute
-pending later steps.
+gnome-bluetooth, gnome-autoar, libsoup and libnotify, plus Step 3's
+nautilus 51.2 and gnome-terminal 3.60.0 with no Ubuntu patches. Nautilus
+serves the FileChooser portal backend through the confined session snap.
+Glycin and gdk-pixbuf remain staged from Resolute pending Step 4.
 
 Other Ubuntu-only patch series are not carried: gnome-shell authd/Yaru
 patches, control-center telemetry/insights panels, gsd locale and

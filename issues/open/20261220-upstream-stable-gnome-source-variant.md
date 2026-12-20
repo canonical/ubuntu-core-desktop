@@ -102,12 +102,18 @@ using the `desktop/26` recipes and cached Resolute snaps.
   no missing shared libraries remain. The session snap adds
   gweather-locations and EDS layout binds plus EDS/GOA D-Bus activation
   apps/slots.
+- Step 3 apps built from the 51.2 lockfile with no Ubuntu patches:
+  nautilus 51.2 (with pinned libgxdp subproject) and gnome-terminal
+  3.60.0. The session snap wires the confined portal-to-Nautilus D-Bus
+  edge and maps Nautilus data/extension paths; build.sh adds the
+  same-snap dbus-gnome-nautilus connection. xdg-desktop-portal 1.22.1
+  fixes validate permissions IDs in AddFull/AddNamedFull and support
+  O_PATH fds for snap FileTransfer.
 - Known limitations: Ubuntu-only patch series not carried (authd/Yaru
   shell patches, control-center telemetry/insights panels, gsd locale
   and input-source patches, full gdm patch series); fprintd loses
   Canonical's TOD library; alsa-ucm-conf stays staged from Resolute.
-  Nautilus and gnome-terminal are still staged pending Step 3; glycin
-  and gdk-pixbuf are still staged pending Step 4.
+  glycin and gdk-pixbuf are still staged pending Step 4.
 - Verification:
   - Default build (no `--upstream`) completed in 37s from the cached
     Resolute snaps; the seed matches the cached snap hashes and boots to
@@ -140,10 +146,16 @@ using the `desktop/26` recipes and cached Resolute snaps.
     EDS module layouts resolve in the session namespace, and there are no
     missing-library errors for the Step 2 modules. Nautilus/gnome-terminal
     patch audit for Step 3 is recorded separately.
+  - Step 3 image built and booted with Firefox and gnome-text-editor.
+    Firefox Ctrl+O with firefox:home disconnected opened the Nautilus
+    FileChooser and exported the file under /run/user/1000/doc; drag and
+    drop from Files into gnome-text-editor succeeded through FileTransfer
+    and displayed the file content. No invalid app name, NotAllowed,
+    Nautilus ontology, missing-library or portal errors remained.
 - All component repos are back on their base branches and clean; the
   `desktop/upstream-stable` commits remain intact.
-- Upstream snap commits: gnome-desktop-runtime `276cfcd`,
-  ubuntu-desktop-session-snap `ac982e8`, ubuntu-desktop-a11y `0a3569b`,
+- Upstream snap commits: gnome-desktop-runtime `64fdb74`,
+  ubuntu-desktop-session-snap `eba535a`, ubuntu-desktop-a11y `0a3569b`,
   pipewire-snap `c6768d8`, accountsservice-snap `c5aed3e`, colord-snap
   `2cca7bd`, boltd-snap `47552a0`, fprintd-snap `91fae4d`, geoclue-snap
   `38a5a40`, provd-snap `55d6224`.
