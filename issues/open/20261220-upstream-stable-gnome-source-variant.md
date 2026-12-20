@@ -60,4 +60,25 @@ using the `desktop/26` recipes and cached Resolute snaps.
 ## Progress
 
 - Created `desktop/upstream-stable` branches in the changed repositories.
-- Work in progress.
+- Resolver implemented in `tools/gnome-upstream-resolve.py` with 14
+  passing pytest cases. Stable currently resolves gnome-build-meta
+  `51.2` and emits a 295-module lockfile.
+- `--upstream stable` wired through `build.sh`, `build-snaps.sh` and
+  `build-snap.sh`; upstream builds export the branch tree into a staging
+  directory and use separate default snap/build directories.
+- `ubuntu-desktop-session-snap` builds gnome-session 51.0 from the
+  lockfile and updates runtime paths to mutter-51 and
+  gnome-settings-daemon-51. Built successfully.
+- `pipewire-snap` builds pipewire 1.6.11 and wireplumber 0.5.19 from the
+  lockfile with the manifest patch and Ubuntu snapd prompting patch.
+  Built successfully.
+- Provider snaps built successfully from upstream source:
+  accountsservice 26.27.3 with Ubuntu feature/extrausers patches, colord
+  1.4.8, bolt 0.9.11, fprintd 1.94.5 + libfprint 1.94.100 (Canonical TOD
+  library dropped with upstream), geoclue 2.8.2, and provd from the
+  core26-provd commit plus gnome-keyring 51.1 and gcr3 3.41.2.
+- `ubuntu-desktop-a11y` builds at-spi2-core 2.62.2, orca 51.2,
+  speech-dispatcher 0.12.1, espeak-ng 1.52.0 and xkeyboard-config 2.49
+  from upstream source. Built successfully.
+- Remaining snap agent in progress: gnome-desktop-runtime.
+- Default-build regression and upstream image verification pending.
