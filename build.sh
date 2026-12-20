@@ -481,7 +481,7 @@ gnome_gadget_connections() {
         name="$(basename "${s}" .snap)"
         name="${name%%_*}"
         case "${name}" in
-            terminator|ptyxis) term_snaps+=" ${name}" ;;
+            gnome-console|terminator|ptyxis) term_snaps+=" ${name}" ;;
         esac
     done
     if ! grep -q '^connections:' "${gadget_yaml}"; then
@@ -764,6 +764,11 @@ for terminal_snap in term_snaps:
         (f"{terminal_snap}:network", "system:network"),
         (f"{terminal_snap}:process-control", "system:process-control"),
         (f"{terminal_snap}:system-observe", "system:system-observe"),
+        # gnome-console reads/writes ~/.bashrc, ~/.bash_aliases and
+        # ~/.bash_history through its personal-files plug. The other
+        # terminal snaps do not declare this plug, so snapd ignores the
+        # entry for them.
+        (f"{terminal_snap}:dot-files", "snapd:personal-files"),
         # The terminal snaps are local/unasserted, so their content
         # plugs cannot rely on store-declaration auto-connection.
         (f"{terminal_snap}:gnome-core26", "gnome-core26:gnome-core26"),
@@ -2182,6 +2187,7 @@ if [[ ${build_snaps} == 1 ]]; then
             fi
             # Optional desktop-snaps terminal recipes; connected by
             # gnome_gadget_connections when present.
+            add_optional_snap gnome-console.snap
             add_optional_snap terminator.snap
             add_optional_snap ptyxis.snap
             ;;
