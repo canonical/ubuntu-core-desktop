@@ -83,6 +83,12 @@ https://bugs.launchpad.net/bugs/2193672
 Waiting for the Ubuntu kernel team to enable `efidrm`/`vesadrm` and
 disable `CONFIG_SYSFB_SIMPLEFB`.
 
+The GDM firmware framebuffer skip fix is tracked in Launchpad bug
+2193680 and upstream GDM issue 1121 / merge request 442:
+
+https://bugs.launchpad.net/bugs/2193680
+https://gitlab.gnome.org/GNOME/gdm/-/merge_requests/442
+
 ## References
 
 - https://lists.freedesktop.org/archives/dri-devel/2026-November/615900.html
