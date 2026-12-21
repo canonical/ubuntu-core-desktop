@@ -108,6 +108,11 @@ Firmware paths vary by distribution — find your matching OVMF code/vars
 pair if the `_4M` files don't exist. Without KVM, replace
 `-machine accel=kvm -cpu host` with `-machine accel=tcg` (much slower).
 
+Ubuntu Core Desktop is UEFI-only: QEMU's default SeaBIOS firmware will not
+boot it. Use OVMF as above, or select UEFI boot / disable CSM on a
+physical machine. If an installed disk is booted in Legacy BIOS mode its
+MBR refusal stub prints `Please boot in EFI mode.` and halts.
+
 Allow the first boot to finish; the system may restart once while it
 seeds. Then:
 

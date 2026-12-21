@@ -1,5 +1,17 @@
 # Diagnosing Ubuntu Core boot loops / failed run-mode transition
 
+## UEFI-only boot
+
+Ubuntu Core Desktop (amd64 and arm64) is UEFI-only. The image and the
+installer ISO have no Legacy BIOS boot path; QEMU's default SeaBIOS
+firmware will not boot either. Use OVMF (or AAVMF on arm64) for VMs and
+select UEFI boot / disable CSM on physical machines. The installed disk's
+440-byte MBR refusal stub prints `Please boot in EFI mode.` and halts if
+it is booted in Legacy BIOS/CSM mode. The installer ISO's El Torito BIOS
+entry and isohybrid MBR are the same refusal stub (no GRUB, kernel or
+flasher runs), so a BIOS boot of the medium shows that message rather
+than installing a system that cannot boot.
+
 A VM that cleanly reboots every ~12-15s (not a kernel panic) is normally
 the recovery/initramfs environment failing to hand off to the installed
 system. Symptoms to look for in the boot log:
@@ -38,10 +50,10 @@ On these images (ubuntu-image 3.10.10+, seeded gadget volumes), there is
 NO separate install-mode-then-reboot-into-run-mode cycle to wait
 through: the initramfs installer creates ubuntu-boot/save/data, writes
 `modeenv mode=run`, updates the seed grubenv, and CONTINUES the SAME
-boot. A fresh build's image file itself only has the BIOS Boot +
-ubuntu-seed partitions (ubuntu-image deliberately skips boot/save/data
-for seeded images per `ShouldSkipStructure`/`IsSeeded` — this is correct
-UC20+ behaviour, don't "fix" the gadget yaml over a 1-2-partition GPT).
+boot. A fresh build's image file itself only has the ubuntu-seed
+partition (ubuntu-image deliberately skips boot/save/data for seeded
+images per `ShouldSkipStructure`/`IsSeeded` — this is correct UC20+
+behaviour, don't "fix" the gadget yaml over a 1-partition GPT).
 
 GATE TRAP: boot-1's `/proc/cmdline` carries a STALE `snapd_recovery_mode`
 label from the fresh seed grubenv (it only updates once the initramfs
@@ -71,14 +83,14 @@ blocks auto-refresh instead (worse trade) — don't reach for it as a fix.
 
 ## Minimal image layout and sizing (ubuntu-image 3.10.10, build.sh)
 
-- A fresh build writes ONLY BIOS Boot (1M) + ubuntu-seed (the gadget's
-  declared size); `--image-size` just pads with unwritten holes beyond
-  that and is ignored below ubuntu-image's own computed minimum (roughly
-  the declared structures sized to the actual seed content + EFI).
+- A fresh build writes ONLY ubuntu-seed (the gadget's declared size);
+  `--image-size` just pads with unwritten holes beyond that and is
+  ignored below ubuntu-image's own computed minimum (roughly the
+  declared structures sized to the actual seed content + EFI).
   First boot's initramfs creates ubuntu-boot/save/data from the gadget
   layout and extends ubuntu-data to fill the disk — no growpart/
-  resize2fs steps are needed for the normal path. A 5-partition image
-  already on disk is just a 2-partition build that got booted at some
+  resize2fs steps are needed for the normal path. A 4-partition image
+  already on disk is just a 1-partition build that got booted at some
   point (first boot wrote the rest INTO that file) — never test
   installer/minimal-image flows against an image that has ever been
   booted (it also rewrites the seed vfat's FSInfo/grubenv on every

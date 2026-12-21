@@ -250,7 +250,7 @@ core24 KDE reference build (different repo,
     hand-written command line); without one, VNC clicks never reach a
     Wayland session. See diagnostics-methodology.md for the full
     VNC/audio testing recipes.
-- A fresh build writes ONLY the BIOS Boot + ubuntu-seed partitions
+- A fresh build writes ONLY the ubuntu-seed partition
   (`--image-size` is padding, ignored below its computed
   minimum); first boot's initramfs creates ubuntu-boot/save/data
   and continues the SAME boot (UC26+ `canInstallAndRunAtOnce` —
@@ -385,7 +385,7 @@ core24 KDE reference build (different repo,
   on the build host.
 - `--seed-size <size>` overrides the gadget's ubuntu-seed
   declaration for one build. ubuntu-seed is the only build-time
-  partition besides BIOS Boot, so its declaration is the minimum
+  partition, so its declaration is the minimum
   image size AND the size snapd validates the installed partition
   against: a partition smaller than the declaration does not boot,
   and the partition can never grow later (device initialisation

@@ -340,6 +340,12 @@ variable-store files if the `_4M` paths above do not exist. Use a writable
 copy of the variable-store file for each VM. If KVM is unavailable, replace
 `-machine accel=kvm -cpu host` with `-machine accel=tcg`; TCG is slower.
 
+Ubuntu Core Desktop is UEFI-only: QEMU's default SeaBIOS firmware will not
+boot it, and the image has no Legacy BIOS boot path. Use OVMF as above, or
+select UEFI boot / disable CSM on a physical machine. If an installed disk
+is booted in Legacy BIOS mode its MBR refusal stub prints
+`Please boot in EFI mode.` and halts.
+
 On first boot, wait for snap seeding and initial setup to finish. The
 system can restart once during initialization. The GNOME image then reaches
 the “Welcome to Ubuntu” language selector; the KDE image reaches SDDM and

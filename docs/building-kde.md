@@ -203,6 +203,12 @@ writable copy of the variable-store file for each VM. If KVM is
 unavailable, replace `-machine accel=kvm -cpu host` with
 `-machine accel=tcg`; TCG is slower.
 
+Ubuntu Core Desktop is UEFI-only: QEMU's default SeaBIOS firmware will not
+boot it, and the image has no Legacy BIOS boot path. Use OVMF as above, or
+select UEFI boot / disable CSM on a physical machine. If an installed disk
+is booted in Legacy BIOS mode its MBR refusal stub prints
+`Please boot in EFI mode.` and halts.
+
 Allow the initial boot to complete; the system may restart once during
 initialization. SDDM presents the login screen, and the first-boot
 plasma-setup wizard creates the user account from there.

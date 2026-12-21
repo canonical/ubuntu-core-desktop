@@ -199,7 +199,7 @@ Optional:
                               /mnt workspace); recreated on each build.
   --image-size <size>         Total pc.img size passed to ubuntu-image
                               (default: 20G). The image only writes the
-                              BIOS-boot and ubuntu-seed partitions --
+                              ubuntu-seed partition --
                               snapd creates ubuntu-boot, ubuntu-save and
                               ubuntu-data on first boot, claiming the
                               rest of the disk -- so this is almost
@@ -270,8 +270,8 @@ Optional:
                               kernel are the same revision.
   --seed-size <size>          Override the gadget's ubuntu-seed declaration
                               for this build (e.g. 4000M). ubuntu-seed is
-                              the only build-time partition besides BIOS
-                              Boot, so its declaration sets the minimum
+                              the only build-time partition, so its
+                              declaration sets the minimum
                               image size; snapd validates the installed
                               partition against it, so it must hold the
                               seed content plus room for a new recovery
@@ -279,9 +279,9 @@ Optional:
                               one). Use this to measure that floor; the
                               shipped value belongs in the gadget repo.
   --minimal                   After ubuntu-image, truncate pc.img to its
-                              minimal size: only the leading partitions
-                              written at build time are kept (BIOS Boot +
-                              ubuntu-seed, the GPT backup header is
+                              minimal size: only the leading partition
+                              written at build time is kept (ubuntu-seed,
+                              the GPT backup header is
                               relocated). On first boot snapd creates
                               ubuntu-boot, ubuntu-save and ubuntu-data
                               from the gadget layout, claiming the rest
@@ -2436,8 +2436,8 @@ sed -i 's/listen-address: 127.0.0.1/listen-address: 0.0.0.0/' "${BUILD_DIR}/squa
 
 # --seed-size overrides the gadget's ubuntu-seed declaration. That
 # declaration is the authority snapd validates the installed partition
-# against, and ubuntu-seed is the only build-time partition besides BIOS
-# Boot, so it also sets the minimum image size. Patch the text (not via
+# against, and ubuntu-seed is the only build-time partition, so it also
+# sets the minimum image size. Patch the text (not via
 # a YAML round-trip) so the rationale comments in the gadget survive.
 if [[ -n ${seed_size} ]]; then
     python3 - "${BUILD_DIR}/squashfs-root/meta/gadget.yaml" "${seed_size}" <<'PYEOF'
@@ -3268,8 +3268,8 @@ img="${BUILD_DIR}/pc.img"
 
 if [[ ${minimal} == 1 ]]; then
     # Post-build truncate (GPT, 512B logical sectors -- both gadget
-    # variants): keep the leading partitions ubuntu-image actually
-    # wrote (BIOS Boot + ubuntu-seed for this gadget) plus 1MiB of tail
+    # variants): keep the leading partition ubuntu-image actually
+    # wrote (ubuntu-seed for this gadget) plus 1MiB of tail
     # for the relocated GPT backup header, then move that header. The
     # trailing space the full-size image carries (--image-size padding)
     # is never written content-wise, so this loses no data: allocated
@@ -3287,12 +3287,12 @@ if [[ ${minimal} == 1 ]]; then
             exit 1
         fi
         echo "Minimal pc.img: truncated $(numfmt --to=iec "${cur_size}") -> $(numfmt --to=iec "${new_size}")"
-        echo "(BIOS Boot + ubuntu-seed only; ubuntu-boot/save/data are created on first boot from the gadget layout)"
+        echo "(ubuntu-seed only; ubuntu-boot/save/data are created on first boot from the gadget layout)"
     fi
 fi
 
-# Report the seed sizing. ubuntu-seed is the only build-time partition
-# besides BIOS Boot, so its declaration sets the minimum image size, and
+# Report the seed sizing. ubuntu-seed is the only build-time partition,
+# so its declaration sets the minimum image size, and
 # it can never grow on the target (device initialisation extends only
 # ubuntu-data). snapd validates the installed partition against the
 # declaration and writes new recovery systems into it on remodel/refresh,
