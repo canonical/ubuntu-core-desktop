@@ -35,9 +35,7 @@ UEFI/CSM boot test is recorded here. To pin down real behavior:
 
 ## Context
 
-Status: Waiting on upstream gadget PR
-(canonical/pc-amd64-gadget-desktop#19). Target: Ubuntu Core Desktop
-(2028).
+Status: Done. Target: Ubuntu Core Desktop (2028).
 
 Ubuntu Core Desktop is positioned as an immutable, attestable desktop
 OS alongside classic Ubuntu Desktop, which remains available for older
@@ -259,3 +257,12 @@ Not verified:
 - `20261209-minimal-installer-flasher.md`
 - `20261004-installer.md`
 - `20261221-investigate-swtpm-fde-boot-failure.md`
+
+## Resolution (2026-12-21)
+
+Landed the UEFI-only installer changes (`fed2438`, `bd3bc38`) and the
+gadget layout change (canonical/pc-amd64-gadget-desktop#19, merged as
+`0498efa`). Verified with the QEMU installer matrix, a minimal image
+build, and an end-to-end Secure Boot install and first boot. Physical
+UEFI/CSM hardware and the preseeded build path remain unverified
+locally; CI covers the preseeded build path.
