@@ -437,3 +437,495 @@ Tested on a GNOME image with the `gnome-control-center` plugs added
 So the snap is necessary but not sufficient: it still needs (a) to be in
 the model with a `cups-control` gadget connection, and (b) the
 cups-pk-helper + polkit policy half of this issue.
+
+## Update (2026-12-21): implementation started
+
+Survey of the current tree before changing anything:
+
+- `gnome-control-center` in the session snap already has `cups-control`
+  and `polkit-agent` plugs (commit `7167a39` in
+  `ubuntu-desktop-session-snap`, present in `snaps/ubuntu-desktop-session.snap`).
+  The remaining session-side work is `gsd-print-notifications`
+  (no `cups-control` plug yet), a `gsd-printer` wrapper, and the
+  apps whose print dialogs must reach cupsd.
+- The `cups` snap is in neither the GNOME nor the KDE model. The GNOME
+  gadget function has no cups or avahi-control connections; the KDE
+  gadget has `plasma-desktop-session:cups-control` and
+  `plasma-desktop-session:avahi-control`, but lacks
+  `cups:avahi-control -> avahi:avahi-control`.
+- `cups-pk-helper` is not in `gnome-desktop-runtime`. Staging the deb
+  in the runtime content snap alone is not enough: the host system bus
+  and polkitd cannot see activation or policy files below
+  `/snap/gnome-desktop-runtime`. Plan: run
+  `cups-pk-helper-mechanism` as a system-bus daemon app in
+  `gnome-desktop-runtime` (system dbus slot, `polkit` plug with the
+  policy under `meta/polkit/`, `cups-control` plug), connect it through
+  the gadget, and extend snapd's `cups-control` connected-plug AppArmor
+  so the confined panel may send D-Bus calls to
+  `org.opensuse.CupsPkHelper.Mechanism`. The stock policy's
+  `unix-user:cups-pk-helper` owner annotation and snapd's root daemon
+  activation need a live check.
+
+Decisions (first pass; Stage 1 confirms each):
+
+1. Provider: use the OpenPrinting `cups` snap, `latest/stable`
+   (store id `m1eQacDdXCthEwWQrESei3Zao3d5gfJF`).
+2. Transport: use the `cups-control` interface for session clients
+   (`/run/cups/cups.sock`), no TCP client path. Non-session store apps
+   need a manual connection; the exact incantation is verified and
+   documented in work item 5.
+3. Admin path: `cups-pk-helper` system daemon in
+   `gnome-desktop-runtime`, policy delivered through its `polkit` plug,
+   plus the snapd `cups-control` interface D-Bus rule.
+4. Discovery: keep the `avahi` snap and connect
+   `cups:avahi-control -> avahi:avahi-control`; whether `cups-browsed`
+   is required is checked in Stage 1.
+
+Source changes (uncommitted, pending build and Stage 1):
+
+- Models: added `cups` (`latest/stable`, id
+  `m1eQacDdXCthEwWQrESei3Zao3d5gfJF`) to all four JSON models and
+  re-signed the matching `ci/*.model` files. The GNOME dangerous CI
+  model also picks up the already-present JSON drift (`gnome-core26`,
+  `mesa-2604`, `upower` 26/stable).
+- `build.sh`: GNOME gadget gains session/runtime `cups-control`,
+  runtime `polkit`, `cups:avahi-control -> avahi:avahi-control`,
+  `cups:raw-usb`/`network`/`network-bind`, and the same-snap
+  `cups:cups-host -> cups:cups-control` edge for the snap's CLI tools.
+  KDE gains `cups:avahi-control` and the same cups edges (its session
+  cups-control/avahi-control entries already existed).
+- snapd fork: `cups-control` connected-plug AppArmor now includes
+  `abstractions/dbus-strict` and allows sending to
+  `org.opensuse.CupsPkHelper.Mechanism` on path `/` (upstream
+  cups-pk-helper exports its interface on the root object path, not
+  `/org/opensuse/CupsPkHelper/Mechanism`). A new built-in
+  `cups-pk-helper` interface supplies the daemon-side peer-less
+  receive/send rules on path `/`.
+- `gnome-desktop-runtime`: stages `cups-pk-helper`; adds system-bus
+  daemon app `cups-pk-helper` (dbus slot `cups-pk-helper-dbus`,
+  interface slot `cups-pk-helper`, plugs `polkit` with policy at
+  `meta/polkit/polkit.org.opensuse.cupspkhelper.mechanism.policy` and
+  `cups-control`); removes the deb's inert activation/system-policy
+  and staged action XML copies.
+- `ubuntu-desktop-session-snap`: `gsd-print-notifications` gains
+  `cups-control`; adds the missing layout bind for
+  `/usr/libexec/gnome-control-center-print-renderer` (the Printers
+  panel spawns its test-page helper from that compiled-in path; without
+  the bind Print Test Page fails with ENOENT). New test
+  `tests/snapcraft-printing.sh` added to the snap's CI workflow.
+- `gsd-printer` decision: not wrapped as a session app. The runtime has
+  no unit or activation entry for it; `gsd-print-notifications` spawns
+  `/usr/libexec/gsd-printer` at startup, and gsd-printer owns the
+  system-bus names `com.redhat.NewPrinterNotification` and
+  `com.redhat.PrinterDriversInstaller` (Fedora new-printer auto-config,
+  not the CUPS queue notification source). A confined user process
+  cannot own those system-bus names; CUPS queue notifications work
+  through gsd-print-notifications' own libcups/cups-control path.
+- Image inventory: there are no preinstalled GUI printing apps beyond
+  Settings (no gnome-text-editor, evince or LibreOffice); nautilus and
+  gnome-terminal have no print UI. Stage 1 section D will need a
+  Store-installed app or another test app for the GTK/Qt print-dialog
+  checks.
+- Emulator rig: `tools/print-test.sh` written (in-guest and `--ssh`
+  modes, known 2-page PDF, spool/page/text assertions, AppArmor denial
+  check, raw `file:` sanity step, teardown). Untested on the image yet.
+
+Build finding: the first image build failed in preseed on the proposed
+`cups:cups-host -> cups:cups-control` same-snap connection ("connection
+not allowed by plug rule of interface cups-control for cups snap").
+The cups snap-declaration allows its `cups-host` plug only on a core
+slot (`slot-snap-type: core`), so that edge was removed; the snap's own
+CLI apps have the `network` plug and their actual path to cupsd (TCP
+631 vs `/run/cups/cups.sock`) is checked in Stage 1.
+
+## Stage 1 run 1 (2026-12-21) [emulated]
+
+Fresh GNOME image built with the changes above (cups 2.4.21-2 rev
+1321, avahi 0.8 rev 918), booted on a bridged VM. Results:
+
+Passing:
+
+- A.1-A.3: cups and avahi installed; all intended connections present
+  (session/runtime `cups-control`, runtime `polkit`, cups
+  `avahi-control`/`raw-usb`/`network`/`network-bind`); `cups.cupsd` and
+  `cups.cups-browsed` enabled and active; no bind/permission errors;
+  `snap run cups.lpstat -t`, `-h /run/cups/cups.sock -t` and
+  `-h localhost:631 -t` all reach the scheduler.
+- A.4-A.5: Printers panel opens empty with no connection error; admin
+  helper D-Bus-activates on Add Printer, the snapd-delivered policy
+  contains `org.opensuse.cupspkhelper.mechanism.all-edit`, polkit
+  prompts and accepts the user password, and the "cups-pk-helper's
+  policy ... installed" message is gone. The policy is installed under
+  a snap-prefixed filename
+  (`snap.gnome-desktop-runtime.interface.polkit.org.opensuse.cupspkhelper.mechanism.policy`),
+  not the stock path.
+- B.2 (discovery): `cups.ippfind` and the panel Add Printer device list
+  show the emulated printer over Avahi.
+- B.4/B.6: CLI `cups.lpadmin -m everywhere` creates a driverless queue
+  with Duplex options; two emulated printers (duplex and single-sided)
+  appear as separate queues with Duplex only on the first.
+- CLI print: `cups.lp` creates a job, the emulator spools a valid
+  2-page PDF, and the job completes.
+
+Failures found (fixes in progress):
+
+- B.1 documented emulator command: the cups snap's
+  `scripts/run-util` ends in `exec $SNAP/$*` (unquoted), so arguments
+  containing spaces are split: `-m "UCD Test Duplex"` becomes
+  `Unknown option "Duplex"`. Use single-word values
+  (`-m UCD-Test-Duplex ... UCD-Test-Duplex`) in the rig and docs.
+- B.3 panel add printer: both URI and discovered-device adds end in
+  "Failed to add new printer." Two causes:
+  * GNOME Control Center's printers panel requires the session D-Bus
+    service `org.fedoraproject.Config.Printing` (system-config-printer
+    `GetBestDrivers`/`GroupPhysicalDevices`); without it it logs
+    `ServiceUnknown` and "Installation of the new printer failed."
+    Fix: stage `system-config-printer-common` in
+    `gnome-desktop-runtime`, add a session snap app for
+    `scp-dbus-service` with a session dbus slot for
+    `org.fedoraproject.Config.Printing`, and vendor its activation file
+    in core-base-desktop's static `/usr/share/dbus-1/services`.
+  * The panel also calls
+    `org.freedesktop.PackageKit.Modify.InstallPrinterDrivers` on the
+    session bus (provided by snap-store's packagekit-session-installer)
+    and AppArmor denies it. Fix: add that send rule to snapd's
+    `cups-control` connected-plug policy.
+- B.5 panel Test Page: the button was inert. GNOME Control Center
+  looks for `data/testprint` under `CUPS_DATADIR` (or
+  `/usr/share/cups`); when absent it falls back to the
+  `PrintSelfTestPage` maintenance command, which an IPP Everywhere
+  emulator does not advertise, so it does nothing. Fix: stage
+  `libcupsfilters2-common` (provides `/usr/share/cups/data/testprint`)
+  in the runtime and set `CUPS_DATADIR=$SNAP/gnome/usr/share/cups` on
+  the session's gnome-control-center app.
+- G rig:
+  * `pdftotext`/`pdfinfo` are not on the image PATH; they exist inside
+    the cups snap (`/snap/cups/current/usr/bin/`). Fix the rig to fall
+    back to the cups snap's binaries.
+  * Raw `file:` queue (G.3) is blocked by CUPS's default
+    `#FileDevice No` in cups-files.conf; the rig now enables
+    `FileDevice Yes` temporarily (restoring afterwards) for this
+    sanity check.
+  * The AppArmor denial gate matched 116 boot/runtime denials unrelated
+    to printing; scope it to the test window and printing profiles,
+    excluding the known benign Avahi Ping, NetworkManager Properties
+    and cupsd usb `net_admin` probes.
+- Extra AppArmor denials to clean up:
+  * gcc and gsd-print-notifications probe `org.freedesktop.Avahi`
+    (Peer.Ping) through libcups; add the `avahi-observe` plug to both
+    apps and a session `avahi-observe -> avahi:avahi-observe` gadget
+    connection.
+  * cups-pk-helper receives the polkit `Authority.Changed` signal and
+    is denied; add the receive rule to the `cups-pk-helper` interface
+    slot policy.
+- cups-browsed discovers the local emulator on `localhost` and fails
+  to create a queue (`Bad Host: header 'localhost'`); panel discovery
+  via cupsd/Avahi still works. This is an emulator-on-localhost
+  artifact; cups-browsed is not required for the panel device list.
+
+## Stage 1 run 2 (2026-12-21) [emulated]
+
+Fresh image rebuilt with the fixes above (plus `avahi-observe` session
+plug, runtime `system-config-printer-common` and `libcupsfilters2-common`,
+session `system-config-printer` app, base activation file, snapd
+PackageKit and helper Changed rules). Results:
+
+Now passing:
+
+- A: all connections/services; helper Changed and gcc/gsd Avahi Ping
+  denials are gone.
+- B.1-B.2: single-word emulator args work; `ippfind` and panel
+  discovery show `UCD-Test-Duplex`.
+- B.5 panel Test Page: works; creates a job as `chrb`, spool
+  `1-test_page.pdf` (28890 bytes, 1 page, "Printer Test Page"), completes.
+  `CUPS_DATADIR` and `$CUPS_DATADIR/data/testprint` exist in the snap
+  namespace.
+- B.6: two emulated printers, separate queues, Duplex only on the first.
+- G: `tools/print-test.sh` passes both direct piped and `--ssh` modes up
+  to the raw check: pdftotext/pdfinfo fallback, IPP spool/page/text
+  assertions, scoped denial gate, cleanup.
+
+Still failing:
+
+- B.3 panel add printer: `org.fedoraproject.Config.Printing` now
+  activates, but `scp-dbus-service.py:172` raises
+  `TypeError: 'dict_keys' object is not subscriptable` because
+  `cupshelpers` looks for `/etc/cupshelpers/preferreddrivers.xml` while
+  the file is at `$SNAP/gnome/etc/cupshelpers/preferreddrivers.xml`
+  (cupshelpers only checks `CUPSHELPERS_XMLDIR`). Fix: set
+  `CUPSHELPERS_XMLDIR` in the session wrapper and add a defensive
+  `list(...)` patch in the runtime.
+  The PackageKit call is now allowed client-side but denied on the
+  snap-store side; snap-store's snap-declaration allows a dbus plug for
+  `org.freedesktop.PackageKit`, so add a session dbus plug
+  `packagekit-session` on gnome-control-center connected to
+  snap-store's `packagekit-session` slot, and drop the temporary
+  cups-control PackageKit rule.
+  system-config-printer's Introspect of cups-pk-helper on path `/` is
+  denied; add the client Introspect rule to cups-control.
+- G.3 raw sanity: the cups snap ships no `file` backend
+  (`/snap/cups/current/lib/cups/backend/` has no `file`), so a
+  `file:` queue completes immediately without output. The rig is
+  changed to a raw `socket://` queue to a local `nc` listener, which
+  still exercises the raw chain without IPP or driverless.
+- Additional non-printing denials still logged: avahi-daemon
+  `EntryGroup.StateChanged` to cupsd/ippeveprinter (fix the
+  avahi-control connected-slot send rule: AppArmor 5 does not match
+  `name=` on send/receive rules), cupsd -> colord AddProfile, cupsd usb
+  `net_admin`, cups CLI Avahi Ping (store snap apps without avahi
+  plug), and `gsd-print-notifications` spawning the missing
+  `/usr/libexec/gsd-printer` (not needed for queue notifications).
+
+## Stage 1 run 3 (2026-12-21) [emulated]
+
+Fresh image with the v2 follow-up fixes (CUPSHELPERS_XMLDIR,
+`list(ppdnamelist)` patch, PackageKit dbus plug connection, snapd
+Introspect and avahi signal rules, raw socket rig). Results:
+
+Passing/fixed:
+
+- The `org.fedoraproject.Config.Printing` TypeError is gone,
+  `preferreddrivers.xml` loads, and no PackageKit call or denial occurs.
+- Helper Changed, gcc/gsd Avahi Ping and avahi EntryGroup StateChanged
+  denials are gone.
+- Raw socket sanity check passes: `socket://127.0.0.1:8633 -m raw`
+  captured `hello\n` via an nc listener and matched.
+- Panel Test Page still passes with a CLI-created queue.
+
+Still failing:
+
+- Panel add by URI: GNOME Control Center 50's Add Printer dialog has
+  no arbitrary URI entry. Its search field only matches discovered
+  devices or triggers remote host discovery (remote CUPS, SNMP,
+  JetDirect, LPD, Samba); typing `ipp://127.0.0.1:8631/ipp/print`
+  correctly produces no device row. The manual-URI path is
+  `lpadmin -v ipp://... -m everywhere` (works); the panel path is the
+  discovered device. Record this deviation from B.3's wording.
+- Panel add discovered device fails in-guest: system-config-printer
+  asks cups-pk-helper to add `ipps://UCD-Test-Duplex._ipps._tcp.local/`;
+  cupsd's driverless PPD generator resolves the local service and polls
+  `ipps://localhost:8631/ipp/print`; ippeveprinter 2.4.21 rejects
+  `Host: localhost` because its Host check requires the configured
+  hostname or a `.local` suffix when the client is local (the
+  cups-filters driverless program deliberately rewrites local service
+  URIs to `localhost`). This is a local-emulator artifact: the issue's
+  host-side emulator over a bridge advertises a remote service, so
+  driverless uses its network hostname and the add should proceed.
+  Verify B.3 with the emulator running on the host/bridge.
+- Ghost printer cards: the cups snap's `run-cups-browsed` sets
+  `BrowseRemoteProtocols dnssd cups` and `CreateIPPPrinterQueues All`,
+  so cups-browsed mirrors local CUPS queues into
+  `implicitclass://<queue>_core_desktop/` queues and shows ghost cards
+  in Settings; cupsd also logs a colord AddProfile denial for the
+  mirrored queue. Decision: cups-browsed is not the discovery path; the
+  device list comes from CUPS DNS-SD/Avahi (`lpinfo -v` shows the
+  `dnssd` devices). Disable cups-browsed in the image via a systemd
+  drop-in condition (`ConditionPathExists=/etc/ucd-cups-browsed-enabled`),
+  opt-in marker only.
+- system-config-printer still triggers a cups-pk-helper Introspect
+  denial: dbus-python resolves the destination to a unique name, which
+  the cups-control `peer=(name=...)` rule does not match. Patch
+  system-config-printer's `cupspk.py` `_get_cups_pk()` to use
+  `get_object(..., introspect=False)` in the runtime.
+- `tools/print-test.sh` direct run passed all checks but its final
+  teardown check failed because `cups.lpstat -t` exits 1 when no
+  destinations exist; treat "No destinations added" with no test queues
+  as success.
+- Known non-printing/noise items left as-is: cupsd usb backend
+  `net_admin` (USB hardware untested), cups CLI Avahi Ping (store snap
+  apps without avahi plug), gsd-print-notifications spawning missing
+  `/usr/libexec/gsd-printer` (new-printer auto-config helper not needed
+  for queue notifications), gcc `/run/samba` mkdir and
+  system-config-printer AT-SPI/fontconfig denials.
+
+## Stage 1 run 4 (2026-12-21) [emulated]
+
+Fresh image with cups-browsed disabled (systemd drop-in condition) and
+the runtime `cupspk.py` introspection patch. Results:
+
+Passing/fixed:
+
+- cups.cupsd active; cups.cups-browsed inactive/skipped; no
+  implicitclass queues or cups-browsed ghost queues.
+- Discovery works without cups-browsed: with the emulator on the host
+  over the bridged network, guest `ippfind` lists
+  `ipp://px13-2.local:8631/ipp/print` and Settings > Printers shows
+  `UCD-Test-Duplex`.
+- Panel add discovered device works end to end: driverless model
+  selected with no PPD prompt, queue appears in `lpstat -t` and the
+  panel, host emulator accepts requests from the guest address.
+- Panel Test Page works on the panel-added queue: host spool gets
+  `1-test_page.pdf` (1 page, "Printer Test Page"), job completes.
+- Second host emulator (single-sided) adds via panel; two queues
+  separate, Duplex only on the first.
+- `tools/print-test.sh` passes in both direct piped and `--ssh` modes,
+  including raw socket capture/compare, denial gate, teardown and
+  cleanup.
+- CLI `lpadmin -v ipp://<host>:8631/ipp/print -m everywhere` works as
+  the manual-URI path (the panel itself has no manual URI entry).
+
+Remaining findings/fixes:
+
+- system-config-printer still introspected cups-pk-helper from
+  `asyncpk1.py` (two more get_object calls and an explicit Introspect
+  for DevicesGet API detection); patch asyncpk1.py too (introspect=False
+  and take the 4-arg DevicesGet path directly).
+- cupsd -> colord `ColorManager.Device.AddProfile` denial still occurs
+  when a printer is added even without cups-browsed; widen the
+  cups-control permanent-slot rule to
+  `/org/freedesktop/ColorManager{,/**}` interface
+  `org.freedesktop.ColorManager*`.
+- cups-pk-helper gets nameservice/inet denials during add (libcups
+  resolves the IPP service hostname); give the helper app the `network`
+  plug and connect `gnome-desktop-runtime:network -> system:network`.
+- Panel also lists libcups DNS-SD temporary destinations
+  (`UCD_Test_Duplex`, `OpenPrinting_UCD_Test_Duplex_driverless_core_desktop`)
+  in the printer list in addition to real CUPS queues; these are normal
+  client-side temporary destinations from `cupsGetDests`, not CUPS
+  queues. Record as a panel discovery caveat.
+
+## Stage 1 run 5 (2026-12-21) [emulated]: cleanup and sections D/E/F
+
+Image with asyncpk1 patch, helper network plug and widened colord rule:
+
+- v5 A/B/G: all pass. The helper Introspect, cupsd->colord
+  AddProfile, and helper nameservice/inet denials are gone; panel add
+  of the host emulator and Test Page work; `tools/print-test.sh` passes
+  direct and `--ssh`.
+- D (applications):
+  * GTK3 evince: with `GTK_USE_PORTAL=0`, print dialog lists the
+    driverless queue with Duplex and prints a 2-page PDF. Default
+    Store launch (`GTK_USE_PORTAL=1`) initially failed because
+    `xdg-desktop-portal-gnome` lacks `cups-control` and cannot open
+    `/run/cups/cups.sock`; only Print to File appeared. Fix: add
+    `cups-control` and `avahi-observe` to xdg-desktop-portal-gnome and
+    xdg-desktop-portal-gtk (both implement org.freedesktop.impl.portal.Print).
+  * GTK4: tested via gjs Gtk 4.22 inside the session snap; default
+    portal path has the same portal-backend gap; with portals disabled
+    the GTK4 print dialog lists the queue with Duplex and prints a
+    2-page PDF.
+  * Non-GTK LibreOffice Store snap: print dialog lists the queue with
+    Duplex and prints a 2-page PDF.
+  * D.4 negative control: with cupsd stopped, Print to File works from
+    evince and the GTK4 export backend.
+  * D.5 Store apps: evince uses the `cups` content plug and LibreOffice
+    `cups-control`; both were auto-connected at install (contrary to
+    the deny-auto-connection premise), and disconnect/reconnect toggles
+    the printer's visibility in LibreOffice. The issue's incantation
+    `<app>:cups cups:cups-host` is invalid; correct manual forms are
+    `snap connect <app>:cups cups:cups` and
+    `snap connect <app>:cups-control cups:cups-control`. Store apps
+    also needed manual wayland/x11/desktop connects to open a window
+    (existing app-center connection issue, not printing-specific).
+- E (queue/job management):
+  * E.2 cancel from panel job list, E.3 queue disable via
+    `cups.cupsdisable` then panel Restart, E.4 set default, E.5 remove
+    from panel, and remove-then-re-add all pass.
+  * E.1 partial: status, model/driver and Active Jobs show, but the
+    added queue's Location is empty (the Add flow does not copy the
+    discovered device's TXT location; setting location on the queue
+    shows it). GNOME 50.3 has no single detail page (card + Printer
+    Details + Active Jobs dialogs).
+  * E.6 literal re-add while the queue exists creates a suffixed
+    duplicate (`UCD-Test-EF-2`) with the same device URI; this is
+    upstream GNOME Control Center add behavior. Remove-then-re-add
+    yields one queue.
+- F (persistence/multi-user):
+  * F.1 reboot: queue and default survive, still prints.
+  * F.2 second local user (`useradd --extrausers`): queue visible and
+    prints without re-adding.
+  * F.3 second user SSH login/logout with a queued job: job unaffected
+    (graphical login/logout not exercised).
+  * F.4 `snap refresh cups`: stable and edge are both revision 1321, so
+    no refresh is available; queue state lives in
+    `/var/snap/cups/common/etc/cups` and survived `snap restart cups`
+    and reboot. Actual refresh marked untested.
+- Rig note: ippeveprinter without `-f application/pdf` spools URF, not
+  PDF; `tools/print-test.sh` passes `-f application/pdf`.
+
+## Stage 1 final status (2026-12-21) [emulated]
+
+Fresh image with the portal backend plugs (cups-control +
+avahi-observe on xdg-desktop-portal-gnome and -gtk):
+
+- Default portal print path now works: evince launched with
+  `GTK_USE_PORTAL=1` and the GTK4 portal test both show the print
+  dialog with `UCD-Test-Duplex` and Duplex options and spool 2-page
+  PDFs; no `/run/cups/cups.sock` or Avahi denials for the portal
+  backends. Remaining portal noise: portal-gnome -> colord
+  `FindDeviceById`/`Properties.GetAll` (non-blocking).
+- `tools/print-test.sh` passes on the same image (direct and `--ssh`,
+  `ALL PRINT CHECKS PASSED`).
+
+Stage 1 A-G is green on the emulator with these recorded
+deviations/limitations:
+
+- B.3: GNOME Control Center 50 has no manual URI field; the panel path
+  is discovered-device add (verified with the emulator on the host over
+  the bridge). Manual URI fallback is
+  `snap run cups.lpadmin -p NAME -E -v ipp://HOST:PORT/ipp/print -m everywhere`.
+  An in-guest emulator cannot be used for panel discovered-add because
+  cups-filters' driverless generator rewrites local service URIs to
+  `localhost` and ippeveprinter 2.4.21 rejects that Host header.
+- E.1: status/model/driver/job list work; the Add flow does not copy
+  the discovered device's TXT location into the queue (Location is
+  empty until set on the queue). GNOME 50.3 uses a card + Printer
+  Details + Active Jobs dialogs rather than one detail page.
+- E.3: the panel has no disable control; queue disable was done with
+  `cups.cupsdisable`, and the panel reflected Stopped/Restart and the
+  held job.
+- E.6: re-adding the same device while its queue exists creates a
+  suffixed duplicate (`<name>-2`) with the same device URI (upstream
+  GNOME Control Center add behavior); remove-then-re-add leaves one
+  queue.
+- F.3: second-user login/logout was exercised over SSH, not a
+  graphical session; the queued job was unaffected.
+- F.4: stable and edge are both cups revision 1321, so `snap refresh`
+  could not be exercised; queue state lives in
+  `/var/snap/cups/common/etc/cups` and survived `snap restart cups`
+  and reboot.
+- Panel also lists libcups temporary DNS-SD destinations alongside
+  real queues (normal `cupsGetDests` behavior).
+- Known benign denials/noise: cupsd usb `net_admin`, cups CLI Avahi
+  Ping, gcc `/run/samba` mkdir, system-config-printer AT-SPI/fontconfig,
+  portal-gnome colord FindDeviceById/GetAll, and
+  `gsd-print-notifications` spawning missing `/usr/libexec/gsd-printer`.
+
+Final decisions:
+
+1. Provider: OpenPrinting `cups` snap `latest/stable` (id
+   `m1eQacDdXCthEwWQrESei3Zao3d5gfJF`) in GNOME and KDE models.
+2. Transport: `cups-control` interface/socket for all session clients;
+   no TCP client path. The cups snap's own CLI apps use its `network`
+   plug because the store declaration only allows `cups-host` on a
+   core slot.
+3. Admin path: `cups-pk-helper` system-bus daemon app in
+   `gnome-desktop-runtime` with a snapd `cups-pk-helper` interface slot
+   and `polkit` plug; snapd `cups-control` client rules for the helper
+   and colord; plus system-config-printer's session service for the
+   panel's driver matching and packagekit-session dbus plug for driver
+   installation.
+4. Discovery: Avahi snap + `cups:avahi-control`; session
+   `avahi-observe` for libcups probes; `cups-browsed` disabled via
+   systemd drop-in (opt-in marker `/etc/ucd-cups-browsed-enabled`)
+   because it mirrors local queues into implicitclass ghost printers.
+5. Non-session apps: Store apps that declare `cups` or `cups-control`
+   auto-connected in testing (evince `cups`, LibreOffice
+   `cups-control`); manual fallbacks are
+   `snap connect <app>:cups cups:cups` and
+   `snap connect <app>:cups-control cups:cups-control`. No session
+   socket exposure added.
+6. Docs: `docs/printing.md` (indexed from `docs/README.md`).
+7. Rig: `tools/print-test.sh`; CI runs it in the GNOME and KDE boot
+   gates.
+
+Unverified / remaining:
+
+- Stage 2 `[hardware]` section C has not been run: no physical USB or
+  network printer was available. USB enumeration/hotplug, legacy
+  PPD-only drivers, and hardware faults remain untested.
+- Graphical logout/login with a queued job (F.3) and an actual
+  `snap refresh cups` (F.4) were not exercised as noted above.
+- USB path additionally has a pre-existing `snap.cups.cupsd` usb
+  backend `net_admin` denial in the journal; real hardware may or may
+  not be affected.
