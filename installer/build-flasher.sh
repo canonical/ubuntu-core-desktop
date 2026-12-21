@@ -5,9 +5,10 @@
 # D1 builds a bootable initramfs out of a signed Ubuntu kernel,
 # busybox-static, the static Go flasher and a trimmed storage/input
 # module set, and proves it in QEMU by booting the kernel directly. D2
-# wraps that initramfs in a hybrid ISO (BIOS El Torito + UEFI Secure Boot
-# via shim/GRUB) carrying the cached pc.img.zst + bmap under /images/,
-# and proves the ISO in QEMU under Secure Boot, plain UEFI and BIOS.
+# wraps that initramfs in a UEFI ISO (Secure Boot via shim/GRUB, with a
+# tiny Legacy BIOS refusal stub that prints "Please boot in EFI mode." and
+# halts) carrying the cached pc.img.zst + bmap under /images/, and proves
+# the ISO in QEMU under Secure Boot, plain UEFI and the BIOS refusal stub.
 #
 #   installer/build-flasher.sh              initramfs + ISO + QEMU tests
 #   installer/build-flasher.sh --initrd-only  initramfs only, D1 test
@@ -25,6 +26,7 @@
 #   root/             the initramfs tree (inspectable)
 #   modules.txt       module closure: requested name -> copied file
 #   iso/              the ISO tree (boot/, EFI/, images/, efi.img)
+#   bios-stub.img     the Legacy BIOS refusal stub (2048-byte El Torito image)
 #   serial.log        serial console of the last normal QEMU boot
 #   serial-rescue.log serial console of the last "rescue" QEMU boot
 #   d2-*.png          QEMU screendumps of the ISO tests
@@ -97,18 +99,22 @@
 # ISO layout and boot chain
 # -------------------------
 #   /boot/vmlinuz, /boot/initrd.img, /boot/grub/grub.cfg
-#   /boot/grub/i386-pc/    GRUB BIOS modules (eltorito.img loads them)
+#   /boot/bios-stub.img    Legacy BIOS refusal stub (prints a message)
 #   /images/pc.img.zst, /images/pc.img.bmap, /images/SHA256SUMS
 #   /efi.img               FAT: EFI/BOOT/{BOOTX64.EFI = shim,
 #                          grubx64.efi, mmx64.efi} + EFI/ubuntu/grub.cfg
 #
-# BIOS: El Torito no-emulation boot of grub-pc-bin's eltorito.img
-# (prefix /boot/grub), with -boot-info-table/--grub2-boot-info and
-# -boot-load-size 4. UEFI: the same catalog carries efi.img as the
-# alternative boot image; the Microsoft-signed shim loads grubx64.efi
-# from EFI/BOOT/, and that GRUB (prefix /EFI/ubuntu) loads
-# EFI/ubuntu/grub.cfg, which finds the medium by its ISO label and
-# configfile's the real menu on the ISO.
+# UEFI: the El Torito catalog carries efi.img as its EFI boot image; the
+# Microsoft-signed shim loads grubx64.efi from EFI/BOOT/, and that GRUB
+# (prefix /EFI/ubuntu) loads EFI/ubuntu/grub.cfg, which finds the medium
+# by its ISO label and configfile's the real menu on the ISO.
+#
+# Legacy BIOS: there is no BIOS boot path and no grub-pc-bin / i386-pc
+# module set. The catalog's BIOS entry and the -isohybrid-mbr boot code
+# are a tiny 16-bit refusal stub that prints "Please boot in EFI mode."
+# and halts, so a BIOS/CSM boot of the optical medium or a dd'd stick
+# explains the failure instead of showing only the firmware's message.
+# -isohybrid-gpt-basdat keeps the dd'd stick's ESP bootable under UEFI.
 #
 # The image and bmap are hardlinked into the ISO tree (a copy if the
 # filesystems differ): the ISO embeds its own copy either way, and a
@@ -143,7 +149,8 @@ usage() {
 build-flasher.sh -- build the minimal installer's initramfs and ISO.
 
   build-flasher.sh                build initramfs + ISO, then run the QEMU
-                                  tests (UEFI Secure Boot, plain UEFI, BIOS)
+                                  tests (UEFI Secure Boot, plain UEFI, BIOS
+                                  refusal stub)
   build-flasher.sh --initrd-only  build only the initramfs (D1 test)
   build-flasher.sh --iso-only     reuse the existing initramfs, build the ISO
   build-flasher.sh --test-only    run the VM matrix against the existing ISO
@@ -226,9 +233,9 @@ fi
 if [[ $MODE == all || $MODE == iso ]]; then
     # sbverify (sbsigntool) is required, not optional: an ISO whose
     # shim/GRUB signatures were not checked is not a Secure Boot medium.
-    for t in xorriso mkfs.vfat mcopy mmd python3 sha256sum socat sbverify; do
+    for t in xorriso mkfs.vfat mcopy mmd python3 sha256sum socat sbverify gcc ld; do
         command -v "$t" >/dev/null || die "missing tool: $t" \
-            "(apt install xorriso dosfstools mtools socat sbsigntool)"
+            "(apt install xorriso dosfstools mtools socat sbsigntool gcc binutils)"
     done
 fi
 if [[ $MODE == test ]]; then
@@ -357,8 +364,6 @@ PKGS=(
     busybox-static:
     shim-signed:
     grub-efi-amd64-signed:
-    grub-pc-bin:
-    grub-common:
 )
 for spec in "${PKGS[@]}"; do
     fetch_deb "${spec%:*}" "${spec##*:}"
@@ -587,7 +592,8 @@ say "ucd flasher initramfs ($(tr '\n' ' ' < /etc/ucd-build 2>/dev/null | sed 's/
 
 # Secure Boot state for the log. Under UEFI the firmware exposes it as an
 # efivar (4 attribute bytes, then the value); efivarfs is built into this
-# kernel. Under BIOS there is no /sys/firmware/efi, so nothing is printed.
+# kernel. Without UEFI firmware there is no /sys/firmware/efi, so nothing
+# is printed.
 if mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null; then
     for v in /sys/firmware/efi/efivars/SecureBoot-*; do
         [ -e "$v" ] || continue
@@ -719,8 +725,6 @@ if [[ $MODE == iso ]]; then
     [[ -n $KVER ]] || die "--iso-only needs $OUT/kernel-version (run without --iso-only first)"
     [[ -f $INITRD && -f $VMLINUZ ]] \
         || die "--iso-only needs $INITRD and $VMLINUZ (run without --iso-only first)"
-    [[ -f $EXTRACT/usr/lib/grub/i386-pc/eltorito.img ]] \
-        || die "--iso-only needs the extracted grub-pc-bin in $EXTRACT (run --rebuild once)"
     say "reusing the initramfs from $(date -r "$INITRD" '+%Y-%m-%d %H:%M')"
     note "$INITRD ($(stat -c %s "$INITRD") bytes), kernel $KVER"
     # The ISO gate compares the initramfs' /flasher with the binary this
@@ -748,6 +752,8 @@ iso_stale() {  # rebuild the ISO when any input is newer than it
     [[ $BMAP_SRC -nt $ISO_OUT ]] && return 0
     [[ $IMG_IN -nt $ISO_OUT ]] && return 0
     [[ $HERE/build-flasher.sh -nt $ISO_OUT ]] && return 0
+    [[ $REPO/installer/legacy-bios/mbr.s -nt $ISO_OUT ]] && return 0
+    [[ $REPO/installer/legacy-bios/mbr.ld -nt $ISO_OUT ]] && return 0
     return 1
 }
 
@@ -820,6 +826,23 @@ payload_gate() {  # payload_gate: refuse to ship anything but this run's ELF
     note "payload gate: initramfs /flasher is this run's ELF, sha256 $built_sha"
 }
 
+build_bios_stub() {  # build_bios_stub: assemble the Legacy BIOS refusal stub
+    local src=$REPO/installer/legacy-bios
+    local obj=$OUT/bios-stub.o code=$OUT/bios-stub.bin img=$OUT/bios-stub.img
+    local code_size
+    gcc -Wall -O0 -c -m16 "$src/mbr.s" -o "$obj" \
+        || die "cannot assemble the BIOS refusal stub"
+    ld -melf_i386 -T "$src/mbr.ld" "$obj" -o "$code" \
+        || die "cannot link the BIOS refusal stub"
+    code_size=$(stat -c %s "$code")
+    # El Torito no-emulation loads -boot-load-size 4 sectors (2048 bytes)
+    # at 0x7C00; pad the image so the load is fully defined.
+    dd if=/dev/zero of="$img" bs=2048 count=1 status=none
+    dd if="$code" of="$img" conv=notrunc status=none
+    rm -f "$obj"
+    note "BIOS refusal stub: $img (2048-byte El Torito image, $code_size bytes of MBR code)"
+}
+
 build_iso() {
     # The medium must not ship a placeholder or an older binary than the
     # tree this run built. This runs first: it is the cheapest check and
@@ -838,14 +861,17 @@ build_iso() {
         || die "the cached image and bmap do not match; refusing to build an ISO"
     note "$(basename "$IMG_SRC"): $(stat -c %s "$IMG_SRC") bytes, verified"
 
+    build_bios_stub
+
     say "[6/7] staging the ISO tree in $ISO_TREE"
     rm -rf "$ISO_TREE"
     mkdir -p "$ISO_TREE"/boot/grub "$ISO_TREE"/images
     cp "$VMLINUZ" "$ISO_TREE/boot/vmlinuz"
     cp "$INITRD" "$ISO_TREE/boot/initrd.img"
-    # eltorito.img has prefix /boot/grub and loads normal.mod and friends
-    # from the medium, so the BIOS module directory ships too.
-    cp -a "$EXTRACT/usr/lib/grub/i386-pc" "$ISO_TREE/boot/grub/i386-pc"
+    # Legacy BIOS has no boot path: this is a refusal stub that prints a
+    # message and halts (used as both the El Torito BIOS entry and the
+    # isohybrid MBR code below).
+    cp "$OUT/bios-stub.img" "$ISO_TREE/boot/bios-stub.img"
 
     # /dev/console is the LAST console= on the command line, which is the
     # opposite of what the order looks like: the default entry below lists
@@ -914,7 +940,7 @@ GRUB_EOF
     cat > "$stub" <<'STUB_EOF'
 # Second stage of the UEFI chain: shim -> EFI/BOOT/grubx64.efi (prefix
 # /EFI/ubuntu) -> this file. Find the medium by its ISO9660 label and load
-# the menu that both boot paths share.
+# the menu on the ISO.
 search --no-floppy --label UCD-INSTALL --set=root
 configfile /boot/grub/grub.cfg
 STUB_EOF
@@ -933,7 +959,7 @@ STUB_EOF
     # The same tree in the ISO filesystem as well: a Windows user who
     # extracts the ISO onto a FAT stick gets a bootable \EFI\BOOT, and
     # xorriso stops warning that /EFI/BOOT is missing from the image.
-    # (The El Torito image above is what boots on this medium.)
+    # (The UEFI El Torito image above is what boots on this medium.)
     mkdir -p "$ISO_TREE/EFI/BOOT" "$ISO_TREE/EFI/ubuntu"
     cp "$shim" "$ISO_TREE/EFI/BOOT/BOOTX64.EFI"
     cp "$grub_efi" "$ISO_TREE/EFI/BOOT/grubx64.efi"
@@ -941,15 +967,16 @@ STUB_EOF
     cp "$stub" "$ISO_TREE/EFI/ubuntu/grub.cfg"
 
     say "[6/7] assembling $ISO_NAME.iso"
-    # Hybrid: BIOS El Torito (eltorito.img, boot info table, 4-sector load)
-    # plus the FAT efi.img as the alternative boot image, and a GPT/MBR
-    # layout so a dd'd stick also boots UEFI from its ESP partition.
+    # UEFI: efi.img is the EFI El Torito boot image and -isohybrid-gpt-basdat
+    # makes a dd'd stick's ESP bootable. Legacy BIOS: the catalog's BIOS
+    # entry and the isohybrid MBR code are the refusal stub (4-sector
+    # no-emulation load), not a boot path.
     xorriso -as mkisofs \
         -volid "$ISO_LABEL" \
         -J -joliet-long -r \
-        -isohybrid-mbr "$EXTRACT/usr/lib/grub/i386-pc/boot_hybrid.img" \
-        -b boot/grub/i386-pc/eltorito.img \
-        -no-emul-boot -boot-load-size 4 -boot-info-table --grub2-boot-info \
+        -isohybrid-mbr "$OUT/bios-stub.bin" \
+        -b boot/bios-stub.img \
+        -no-emul-boot -boot-load-size 4 \
         -eltorito-alt-boot -e efi.img -no-emul-boot \
         -isohybrid-gpt-basdat \
         -o "$ISO_OUT.tmp" "$ISO_TREE"
@@ -958,8 +985,7 @@ STUB_EOF
 
     say "ISO layout"
     LAYOUT=$(xorriso -indev "$ISO_OUT" -find / -type f -exec lsdl 2>/dev/null)
-    printf '%s\n' "$LAYOUT" | grep -v '/boot/grub/i386-pc/' | sed 's/^/    /'
-    note "plus $(printf '%s\n' "$LAYOUT" | grep -c '/boot/grub/i386-pc/') files under /boot/grub/i386-pc (GRUB BIOS modules)"
+    printf '%s\n' "$LAYOUT" | sed 's/^/    /'
 
     say "El Torito report"
     xorriso -indev "$ISO_OUT" -report_el_torito plain 2>/dev/null | sed 's/^/    /'
@@ -1204,10 +1230,10 @@ screendump() {  # screendump SOCKET PNG
 
 screendump_tui() {  # screendump_tui SOCKET PNG: retry past the redraw's clear
     # The TUI redraws five times a second by clearing the screen and
-    # writing the frame. On a text-mode VGA console (BIOS) the emulated
-    # writes are slow enough that a single screendump often lands on the
-    # blank clear, so sample a few times and keep the largest frame (a
-    # drawn frame compresses to several KB, a blank one to under 1 KB).
+    # writing the frame. On an emulated VGA console the writes can be slow
+    # enough that a single screendump lands on the blank clear, so sample a
+    # few times and keep the largest frame (a drawn frame compresses to
+    # several KB, a blank one to under 1 KB).
     local sock=$1 out=$2 tmp=$2.tmp best=0 size i
     rm -f "$out" "$tmp"
     for ((i = 0; i < 12; i++)); do
@@ -1271,7 +1297,9 @@ vm_start_uefi() {  # vm_start_uefi LABEL SECURE_BOOT(0|1)
     wait_socket "$VM_SOCK" || { kill "$VM_PID" 2>/dev/null; die "$VM_LABEL: no monitor socket"; }
 }
 
-vm_start_usb() {  # vm_start_usb LABEL: the ISO attached as a USB hard disk
+vm_start_usb() {  # vm_start_usb LABEL [bios]: the ISO attached as a USB hard disk
+    local firmware=${2:-uefi} fw=(-bios /usr/share/ovmf/OVMF.fd)
+    [[ $firmware == bios ]] && fw=()
     VM_LABEL=$1
     VM_DIR=$SCRATCH/d2-vm-$1
     rm -rf "$VM_DIR"
@@ -1280,12 +1308,12 @@ vm_start_usb() {  # vm_start_usb LABEL: the ISO attached as a USB hard disk
     local accel=()
     [[ -w /dev/kvm ]] && accel=(-enable-kvm -cpu host)
     qemu-system-x86_64 "${accel[@]}" -machine q35 -m 2048 \
-        -bios /usr/share/ovmf/OVMF.fd -display none -vga std \
+        "${fw[@]}" -display none -vga std \
         -device qemu-xhci,id=xhci \
         -drive file="$ISO_OUT",if=none,id=usbstick,format=raw,readonly=on \
-        -device usb-storage,drive=usbstick,bus=xhci.0 \
+        -device usb-storage,drive=usbstick,bus=xhci.0,bootindex=0 \
         -drive if=none,id=target,file="$VM_DIR/target.qcow2",format=qcow2,cache=unsafe \
-        -device virtio-blk-pci,drive=target \
+        -device virtio-blk-pci,drive=target,bootindex=1 \
         -no-reboot \
         -serial file:"$VM_DIR/serial.log" \
         -monitor unix:"$VM_DIR/monitor.sock",server,nowait \
@@ -1296,7 +1324,7 @@ vm_start_usb() {  # vm_start_usb LABEL: the ISO attached as a USB hard disk
     wait_socket "$VM_SOCK" || { kill "$VM_PID" 2>/dev/null; die "$VM_LABEL: no monitor socket"; }
 }
 
-vm_start_bios() {  # vm_start_bios LABEL: SeaBIOS, El Torito, no UEFI
+vm_start_bios() {  # vm_start_bios LABEL: SeaBIOS, optical, no UEFI
     VM_LABEL=$1
     VM_DIR=$SCRATCH/d2-vm-$1
     rm -rf "$VM_DIR"
@@ -1337,7 +1365,7 @@ grub_boot() {  # grub_boot MENU_WAIT_S [HOTKEY]
     if ((t > 0)) && wait_serial "$VM_SERIAL" 'GNU GRUB' "$t"; then
         sleep 1
     else
-        sleep 4     # BIOS GRUB does not mirror its menu to the serial line
+        sleep 4     # menu did not appear on serial; give the boot time to start
     fi
     screendump "$VM_SOCK" "$OUT/d2-$VM_LABEL-menu.png"
     if [[ -n $key ]]; then
@@ -1504,28 +1532,36 @@ test_iso_usb() {  # the ISO as a USB hard disk: medium exclusion by disk
     note "serial:     $OUT/serial-usb-serial.log (TUI text, serial entry)"
 }
 
-test_iso_bios() {  # SeaBIOS + El Torito, default entry
-    local label=bios
-    say "[7/7] QEMU ISO test: $label (SeaBIOS, El Torito, VGA console)"
-    vm_start_bios "$label"
-    grub_boot 0 i      # default (VGA) entry; BIOS GRUB has no serial menu
-    wait_serial "$VM_SERIAL" 'Run /init as init process' 90 \
-        || vm_fail "the kernel never started /init"
-    expect_cmdline vga
-    wait_serial "$VM_SERIAL" 'init: running /flasher' 60 \
-        || vm_fail "the flasher never started"
-    sleep 5
-    screendump_tui "$VM_SOCK" "$OUT/d2-$label-tui.png"
-    vm_stop
-
-    if grep -q 'init: secure boot:' "$VM_SERIAL"; then
-        die "bios: the guest reports UEFI efivars, this was not a BIOS boot"
+test_bios_refusal() {  # test_bios_refusal LABEL: SeaBIOS must only see the stub
+    local label=$1
+    wait_serial "$VM_SERIAL" 'Please boot in EFI mode\.' 30 \
+        || vm_fail "the BIOS refusal stub did not print its message"
+    sleep 2
+    if grep -qE 'Run /init as init process|init: (ucd flasher|cmdline|running /flasher)|BOOT_IMAGE=' "$VM_SERIAL"; then
+        vm_fail "a BIOS boot reached the kernel; the BIOS boot path is not removed"
     fi
-    grep -q 'BOOT_IMAGE=/boot/vmlinuz' "$VM_SERIAL" \
-        || die "bios: the kernel did not get its command line from the ISO"
-    note "El Torito BIOS boot reached /init and the flasher"
-    note "screendump: $OUT/d2-$label-tui.png"
+    screendump "$VM_SOCK" "$OUT/d2-$label-stub.png"
+    vm_stop
+    if grep -q 'init: secure boot:' "$VM_SERIAL"; then
+        die "$label: the guest reports UEFI efivars, this was not a BIOS boot"
+    fi
+    note "SeaBIOS printed the refusal stub and halted; no kernel or flasher ran"
+    note "screendump: $OUT/d2-$label-stub.png"
     note "serial:     $VM_SERIAL"
+}
+
+test_iso_bios() {  # SeaBIOS optical: the BIOS refusal stub prints and halts
+    local label=bios
+    say "[7/7] QEMU ISO test: $label (SeaBIOS, El Torito BIOS refusal stub)"
+    vm_start_bios "$label"
+    test_bios_refusal "$label"
+}
+
+test_iso_usb_bios() {  # SeaBIOS USB stick: the isohybrid MBR refusal stub
+    local label=usb-bios
+    say "[7/7] QEMU ISO test: $label (SeaBIOS, USB MBR refusal stub)"
+    vm_start_usb "$label" bios
+    test_bios_refusal "$label"
 }
 
 evidence() {  # evidence FILE MAXLINES: serial lines worth reading, ANSI-free
@@ -1537,12 +1573,13 @@ evidence() {  # evidence FILE MAXLINES: serial lines worth reading, ANSI-free
 test_iso() {
     local scratch=${SCRATCH:-}
     [[ -n $scratch && -d $scratch ]] \
-        || die "SCRATCH is not set: the test VM's qcow2 disks must live in RAM"
+        || die "SCRATCH is not set: the test VMs need a directory for their qcow2 disks"
     test_iso_vga uefi 0
     test_iso_serial
     test_iso_vga secureboot 1
     test_iso_usb
     test_iso_bios
+    test_iso_usb_bios
 
     say "serial evidence (default entry, VGA console)"
     evidence "$OUT/serial-uefi.log" 6
@@ -1552,6 +1589,8 @@ test_iso() {
     evidence "$OUT/serial-secureboot.log" 6
     say "serial evidence (USB medium, serial entry)"
     evidence "$OUT/serial-usb-serial.log" 10
+    say "serial evidence (BIOS refusal stub)"
+    tr -d '\r' < "$OUT/serial-bios.log" | sed 's/^/    /'
 }
 
 # ---------------------------------------------------------------------

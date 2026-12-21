@@ -710,7 +710,7 @@ jobs:
           Write the ISO to a USB stick (this erases the stick):
             sudo dd if=ubuntu-core-desktop-installer-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
 
-          Boot the stick in UEFI mode (Secure Boot is supported), pick the target disk, type its kernel name, and wait. The target must be at least 20 GiB; all data on it is erased.
+          Boot the stick in UEFI mode (Secure Boot is supported). Ubuntu Core Desktop is UEFI-only: on a PC with CSM/Legacy BIOS enabled, select the UEFI boot entry or disable CSM; a Legacy BIOS boot only prints "Please boot in EFI mode." and halts. Pick the target disk, type its kernel name, and wait. The target must be at least 20 GiB; all data on it is erased.
           EOF
 
       - name: Upload the installer artifact

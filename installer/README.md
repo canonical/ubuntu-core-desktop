@@ -46,8 +46,8 @@ image's SHA256 is verified before the target is touched.
 ```
 /boot/vmlinuz                 signed Ubuntu kernel
 /boot/initrd.img              cpio newc + gzip initramfs
-/boot/grub/grub.cfg           the menu (both boot paths load this)
-/boot/grub/i386-pc/           GRUB BIOS modules (El Torito loads them)
+/boot/grub/grub.cfg           the UEFI GRUB menu
+/boot/bios-stub.img           Legacy BIOS refusal stub (prints a message, halts)
 /efi.img                      FAT16 ESP: EFI/BOOT/{BOOTX64.EFI = shim,
                               grubx64.efi, mmx64.efi} + EFI/ubuntu/grub.cfg
 /images/pc.img.zst            the system image, zstd -1
@@ -55,11 +55,20 @@ image's SHA256 is verified before the target is touched.
 /images/SHA256SUMS            sha256sum format, names relative to /images
 ```
 
-The ISO is hybrid: BIOS boots El Torito (`eltorito.img`), UEFI boots the
-same catalogue's `efi.img` through shim. The EFI files are also present
-in the ISO filesystem, so extracting it onto a FAT stick keeps a
-bootable `\EFI\BOOT`. The volume label is `UCD-INSTALL`; both boot paths
-find the medium by that label.
+The ISO is UEFI-only: the El Torito catalogue boots `efi.img` through
+shim, and the EFI files are also present in the ISO filesystem, so
+extracting it onto a FAT stick keeps a bootable `\EFI\BOOT`. A dd'd stick
+also boots UEFI from its ESP partition (`-isohybrid-gpt-basdat`). The
+volume label is `UCD-INSTALL`; the UEFI boot path finds the medium by
+that label.
+
+Legacy BIOS has no boot path: there is no `grub-pc-bin` or `i386-pc`
+module set, and no BIOS GRUB/kernel entry. The El Torito BIOS entry and
+the isohybrid MBR boot code are a tiny refusal stub that prints
+`Please boot in EFI mode.` and halts, so a BIOS/CSM boot of the optical
+medium or a dd'd stick explains the failure instead of showing only the
+firmware's no-bootable-device message. On a UEFI machine with CSM
+enabled, select UEFI boot (or disable CSM).
 
 ## Building
 
@@ -76,9 +85,10 @@ find the medium by that label.
 Tools: Go (the payload), `apt-get`/`dpkg-deb` (kernel, busybox, shim,
 GRUB debs), `modprobe`/`depmod`/`zstd`/`cpio`/`gzip` (initramfs),
 `xorriso`, `mkfs.vfat`/`mcopy`/`mmd` (dosfstools + mtools),
-`sbsigntool` (`sbverify`), `python3`, `socat`, and `qemu-system-x86_64`
-+ `qemu-img` for the VM matrix (`--no-test` drops the last two).
-`SCRATCH` must point at a RAM-backed directory for the test VM disks.
+`sbsigntool` (`sbverify`), `gcc`/`ld` (the BIOS refusal stub), `python3`,
+`socat`, and `qemu-system-x86_64` + `qemu-img` for the VM matrix
+(`--no-test` drops the last two). `SCRATCH` must point at a scratch
+directory with room for the test VM's sparse 64G qcow2 disks.
 
 Kernel: the version is pinned to the archive's `linux-image-generic`
 candidate and printed. `UCD_KERNEL_VERSION` overrides it, either as
@@ -229,22 +239,22 @@ instead of rebooting unless `--reboot` is given.
 
 | Component | Bytes | Size |
 | --- | --- | --- |
-| ISO | 2,279,473,152 | 2.12 GiB |
+| ISO | 3,000,188,928 | 2.79 GiB |
 | kernel (`vmlinuz`) | 17,369,480 | ~17 MB |
-| initramfs | 3,643,028 | ~3.6 MB |
-| image (`pc.img.zst`) | 2,240,132,763 | 2.09 GiB |
+| initramfs | 3,230,932 | ~3.1 MB |
+| image (`pc.img.zst`) | 2,966,085,094 | 2.76 GiB |
 | bmap | 2,943 | ~3 KB |
 
-The live part (kernel, initramfs, GRUB modules and the EFI files, which
-are on the medium twice: in `efi.img` and in the ISO filesystem) is
-about 39 MB; kernel and initramfs alone are 21 MB. The rest of the ISO
-is the image the user asked for. The ISO is under the 4 GiB FAT32
-limit.
+The live part (kernel, initramfs, the BIOS refusal stub and the EFI
+files, which are on the medium twice: in `efi.img` and in the ISO
+filesystem) is about 34 MB; kernel and initramfs alone are about 21 MB.
+The rest of the ISO is the image the user asked for. The ISO is under
+the 4 GiB FAT32 limit.
 
 ## First boot and reinstall
 
-The installed disk is the image plus nothing else: two partitions
-(BIOS Boot + ubuntu-seed). The installed system's own first boot
+The installed disk is the image plus nothing else: one partition
+(ubuntu-seed). The installed system's own first boot
 creates `ubuntu-boot` (750M), `ubuntu-save` (32M) and `ubuntu-data`
 (rest of the disk, ext4 grown to match), then seeds and reaches the
 login prompt. The flasher reboots once, right after the write; after
@@ -272,8 +282,9 @@ reinstall is not a secure erase.
 
 ## Verification
 
-The QEMU matrix (`installer/build-flasher.sh`, 64G target, 2026-12-09/10)
-passed:
+The QEMU matrix (`installer/build-flasher.sh`, 64G target, 2026-12-21
+for the UEFI-only boot matrix; install/reinstall/corrupt-medium checks
+from 2026-12-09/10) passed:
 
 - plain UEFI, default entry: boots `/init`, TUI takes over the VGA
   screen (screendump diff), writes, installed disk boots;
@@ -283,7 +294,13 @@ passed:
   as the installer medium, no "could not be matched" warning;
 - ISO as a USB hard disk: the stick is the installer medium and only
   `/dev/vda` is selectable;
-- SeaBIOS/El Torito: BIOS boot reaches `/init` and the flasher;
+- SeaBIOS/El Torito and SeaBIOS USB: the BIOS refusal stub prints
+  `Please boot in EFI mode.` and halts; no kernel or flasher runs;
+- UEFI Secure Boot end-to-end install with the single-partition
+  gadget: the write completes, first boot creates `ubuntu-boot` (p2),
+  `ubuntu-save` (p3) and `ubuntu-data` (p4), finishes seeding and
+  reaches the serial login prompt; booting the installed disk under
+  SeaBIOS runs the MBR refusal stub;
 - reinstall over a used disk: old GPT and partitions wiped, image
   written, first boot recreates the layout and grows `ubuntu-data`;
 - corrupt medium: checksum mismatch on the error screen, zero wipe
@@ -294,8 +311,8 @@ virtio, AHCI and the emulated USB paths only.
 
 ## Debugging notes
 
-- Put VM disks and logs in `SCRATCH` (RAM). `/tmp` is RAM too but is
-  shared and unaccounted; large images on the NVMe stall the desktop.
+- Put VM disks and logs in `SCRATCH` (a disk-backed scratch directory;
+  see the project scratch policy — do not fill `/ram` with 64G targets).
 - PNG screendumps only; PPM is corrupt (upstream QEMU stride bug).
 - GRUB hotkeys need two presses: the first key stops the countdown.
 - busybox has no `blkid`, `lsblk` or `zstd`, and its `modprobe` cannot
