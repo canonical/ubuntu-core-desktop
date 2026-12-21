@@ -603,8 +603,14 @@ a 4 GiB swapfile on the data disk, a 3 GiB reclaimable background
 mapping, and `llama.cpp` commit `6a72ead8115d` with `-lm dio -lzm off
 -c 512 -n 1 -p Hello --no-warmup -no-cnv`.
 
-## Status (2026-12-21)
+## Resolution (2026-12-21)
 
-Paused after the Track B sweep. Track A remains skipped by its Phase 0
-kill gate. The findings and decision checks above are complete for this
-pass; no further runs are planned here.
+Closed after the Track B sweep. Track A stopped at its Phase 0 kill
+gate; the full sweep was skipped. Track B found that EROFS loop with
+loop DIO (`B4`) is the only arm that meets the structural checks:
+true `O_DIRECT`, 0.007x cache amplification, no reclaim or allocation
+stalls, and a 25-28% faster model load than shipped SquashFS lzo and
+uncompressed SquashFS under memory pressure. File-backed EROFS (`B5`)
+failed `O_DIRECT` with `EINVAL` and was slower, so it does not justify
+file-backed mounting for this workload. No code change was made in
+this repo; the measurements and recommendation are recorded above.
