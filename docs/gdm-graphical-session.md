@@ -1031,3 +1031,32 @@ snap ships no desktop files, so `snap routine portal-info` reports an
 empty one and every session-snap app shares the portal identity `.`
 (`filepath.Base("")`), which the permission store and document grants
 then key on.
+
+On connect, GNOME Shell runs `nm-openvpn-auth-dialog` in
+`--external-ui-mode` and renders the fields it emits. It prompts only
+secrets: password, private-key (certificate) password, proxy password
+and challenge response. The username is not a secret; the plugin reads
+it from `vpn.data` `username`, which the Settings Identity page's
+User name field writes. Importing an `.ovpn`/`.conf` with
+`auth-user-pass` does not set it, so an imported profile must have
+User name filled in on the Identity tab; otherwise the dialog asks only
+for a password and activation fails with "A username and password are
+required." (the dialog cannot supply the username). Verified on a
+built image: password with certificates and an encrypted private key
+both prompt and connect.
+
+Pushed routes, pushed DNS (with search domain) and `redirect-gateway`
+work through the netplan/keyfile path: NM installs the pushed route and
+makes the tunnel the default route, and systemd-resolved gets the
+tunnel's DNS server and domain. Full-tunnel traffic reaches external
+destinations through the server.
+
+NetworkManager does not implement `connection.autoconnect` for VPN
+profiles (`nm-setting-connection.c` says so explicitly). To auto-connect
+an OpenVPN profile at boot, add its UUID to the base connection's
+`connection.secondaries` instead (e.g.
+`nmcli connection modify netplan-all-en +connection.secondaries <uuid>`);
+NM persists that as `/etc/netplan/90-NM-<base-uuid>.yaml` and activates
+the VPN when the base connection reaches its secondaries stage. Settings
+50 exposes no UI for this; `connection.autoconnect` on the VPN itself is
+ignored.

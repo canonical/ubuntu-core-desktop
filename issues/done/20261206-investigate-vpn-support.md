@@ -9,15 +9,15 @@ is unusable for many people.
 
 Tested on a built image on 2026-12-06 (see Findings). The backend works:
 OpenVPN (the plugin the network-manager snap ships) and WireGuard both
-connect, carry traffic, and survive a reboot. The desktop UI does not:
-Settings -> Network was completely dead on the image as built, and after
-that was fixed the VPN page still offers only WireGuard, with no working
-import, so a user cannot create any VPN profile. A user can only switch
-on a profile that already exists, from the shell's quick-settings menu.
-Both GUI gaps are tracked separately:
-`20261206-settings-network-panel-cannot-reach-networkmanager.md` (fixed
-and verified locally) and
-`20261206-vpn-connections-cannot-be-created-from-settings.md` (open).
+connect, carry traffic, and survive a reboot. At the time of the
+investigation the desktop UI did not: Settings -> Network was completely
+dead on the image as built, and after that was fixed the VPN page still
+offered only WireGuard, with no working import, so a user could not
+create any VPN profile. Both GUI gaps were fixed and verified afterwards:
+`20261206-settings-network-panel-cannot-reach-networkmanager.md` and
+`20261206-vpn-connections-cannot-be-created-from-settings.md` (in
+waiting for the network-manager snap release). The remaining blocker
+tests are recorded in the Resolution below.
 
 Third-party VPN snaps work too, with one store-policy caveat: a snap
 whose declaration grants `network-control` (Tailscale) auto-connects,
@@ -302,3 +302,36 @@ reasons. Both are tracked in
 - Related: `20260915-followup-confined-session-apparmor-gaps.md` for the
   general confined-session denial method.
 - `20261116-network-install.md` is unrelated (install-time downloads).
+
+## Resolution (2026-12-21)
+
+Investigation complete. The Settings Network panel and the Add VPN /
+credential-copy path were fixed and verified as recorded in
+`20261206-settings-network-panel-cannot-reach-networkmanager.md` and
+`20261206-vpn-connections-cannot-be-created-from-settings.md`; the
+latter is in waiting only for the network-manager snap release that
+carries PR #88.
+
+The three untested blockers were exercised on a rebuilt image with the
+local network-manager snap (2026-12-21):
+
+- Password prompt: the auth dialog appears for a password-with-
+  certificates profile and for an encrypted private key, and both
+  connections come up. The username must be set on the Identity page
+  (`vpn.data` username); the dialog prompts only secrets.
+- Pushed routes, DNS and full tunnel: a pushed route, pushed DNS with
+  search domain (`corp.test`) and `redirect-gateway def1` all apply;
+  full-tunnel traffic reaches external destinations through the server.
+- OpenVPN autoconnect: NM does not implement `connection.autoconnect`
+  for VPN profiles. Adding the profile UUID to the base connection's
+  `connection.secondaries` auto-connects it at boot (verified after
+  reboot); Settings 50 has no UI for that.
+
+Also fixed in this repo: the gadget now connects the local
+network-manager snap's `nmcli` plug to its service slot, matching the
+store declaration, so `snap run network-manager.nmcli` works on locally
+built images.
+
+Remaining work is tracked in the waiting issue's follow-ups (network-
+manager snap release, other plugins, USB import, upstream
+NetworkManager-openvpn patch, portal app-aware file access).

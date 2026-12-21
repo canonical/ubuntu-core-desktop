@@ -54,6 +54,35 @@ Not working yet:
   (`NM_CERT_PATH` is set only by the Settings launcher), and other VPN
   plugins would each need the same importer change.
 
+## Verification (2026-12-21)
+
+On a rebuilt image with the local network-manager snap (PR #88
+patches):
+
+- Auth dialog: the password prompt appears for a password-with-
+  certificates profile and for an encrypted private key, and both
+  connections come up with traffic. The username is not a secret: it
+  must be set on the Identity page (`vpn.data` username). An imported
+  profile with `auth-user-pass` leaves it empty, so the dialog asks
+  only for a password and activation fails until User name is filled
+  in; the dialog cannot supply it.
+- Pushed routes, DNS and full tunnel: a pushed route
+  (`10.123.45.0/24`), pushed DNS with search domain (`corp.test`) and
+  `redirect-gateway def1` all apply. The tunnel is the default route,
+  pushed routes are reachable, `corp.test` resolves through the tunnel
+  DNS, and full-tunnel traffic reaches external destinations through
+  the server.
+- OpenVPN autoconnect: NetworkManager does not implement
+  `connection.autoconnect` for VPN profiles
+  (`nm-setting-connection.c`). Adding the profile UUID to the base
+  connection's `connection.secondaries` auto-connects it at boot and
+  persists in `/etc/netplan/90-NM-<base-uuid>.yaml`; verified after a
+  reboot. Settings 50 has no UI for this.
+- Local-build parity: the gadget now connects the local
+  network-manager snap's `nmcli` plug to its service slot (matching
+  the store declaration), so `snap run network-manager.nmcli` works on
+  locally built images.
+
 ## Upstream status (2026-12-10): merged, not released
 
 PR #88 was merged into `snap-26` on 2026-12-09 (merge commit
@@ -577,8 +606,9 @@ to 0700 and the connection still comes up.
   tag 1.12.5 in a scratch clone) but deliberately not submitted: it
   changes importer/editor behaviour and needs the go-ahead. Once
   upstream takes it, the runtime part can go back to extracting debs.
-- The auth dialog (password prompt) path was never exercised; check it
-  with a server that requires a password.
+- VPN autoconnect has no Settings UI: users would need to add the VPN
+  UUID to the base connection's `connection.secondaries` (see
+  Verification).
 - Other VPN plugins (openconnect, strongswan, ...) are not shipped; each
   would need its own client-side packaging and importer change.
 
