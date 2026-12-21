@@ -167,7 +167,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86 qemu-utils ovmf \
-            busybox-static cpio binutils bmaptool
+            swtpm util-linux-extra busybox-static cpio binutils bmaptool
           # Hosted runners expose /dev/kvm but only to the kvm group
           # (github.blog changelog 2024-04-02, "hardware accelerated
           # Android virtualization").
@@ -315,6 +315,19 @@ jobs:
             "${preseed_args[@]}" \
             --model ci/ubuntu-core-desktop-26-amd64-dangerous.model
 
+          # Keep the freshly built gate image pristine: both gates boot
+          # through separate qcow2 overlays backed by it. The FDE gate
+          # also needs the OVMF Secure Boot pflash pair and swtpm state.
+          for f in /usr/share/OVMF/OVMF_CODE_4M.secboot.fd \
+                   /usr/share/OVMF/OVMF_VARS_4M.ms.fd; do
+            [ -f "$f" ] || { echo "missing $f" >&2; exit 1; }
+          done
+          qemu-img create -q -f qcow2 -b "$PWD/gate-build/pc.img" -F raw \
+            gate-plain.qcow2
+          qemu-img create -q -f qcow2 -b "$PWD/gate-build/pc.img" -F raw \
+            gate-fde.qcow2
+          cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd gate-OVMF_VARS.fd
+
           # Hosted runners have no GPU: virtio-vga without virgl, with the
           # session compositor on llvmpipe. KVM when the runner exposes
           # it, TCG otherwise (much slower).
@@ -325,21 +338,48 @@ jobs:
             echo "::warning::/dev/kvm not writable; booting under TCG"
           fi
 
+          ssh_port=2222
           sshg() {
-            ssh -p 2222 -i gate_key \
+            ssh -p "$ssh_port" -i gate_key \
               -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
               -o ConnectTimeout=5 -o BatchMode=yes gate@127.0.0.1 "$@"
           }
 
           qemu=""
+          tpm_pid=""
+          tpm_socket=/tmp/gate-fde-swtpm.sock
+          tpm_state="$PWD/gate-fde-tpm"
           stop_qemu() {
             if [ -n "$qemu" ]; then
               kill "$qemu" 2>/dev/null || true
               wait "$qemu" 2>/dev/null || true
               qemu=""
             fi
+            if [ -n "$tpm_pid" ] && kill -0 "$tpm_pid" 2>/dev/null; then
+              kill "$tpm_pid" 2>/dev/null || true
+            fi
+            tpm_pid=""
+            rm -f "$tpm_socket" "$PWD/gate-swtpm.pid"
           }
           trap stop_qemu EXIT
+
+          start_swtpm() {
+            rm -f "$tpm_socket" "$PWD/gate-swtpm.pid"
+            mkdir -p "$tpm_state"
+            chmod 700 "$tpm_state"
+            swtpm socket --tpm2 \
+              --tpmstate dir="$tpm_state" \
+              --ctrl type=unixio,path="$tpm_socket" \
+              --pid file="$PWD/gate-swtpm.pid" \
+              --log file="$PWD/gate-swtpm.log",level=2,truncate \
+              --terminate --daemon
+            for _ in $(seq 50); do
+              [ -S "$tpm_socket" ] && break
+              sleep 0.1
+            done
+            [ -S "$tpm_socket" ] || { echo "swtpm socket did not appear" >&2; return 1; }
+            tpm_pid=$(cat "$PWD/gate-swtpm.pid")
+          }
 
           # A hosted runner's disk is slow enough that the first boot of a
           # fresh image spends >12 min in snap seeding (the same image seeds
@@ -352,17 +392,37 @@ jobs:
           # crashed boot only loses it, while ignoring flushes removes most
           # of the seeding cost on this storage.
           boot_vm() {
-            rm -f gate-serial.log
+            local mode=${1:-plain}
+            local serial_log=gate-serial.log
+            local drive=gate-plain.qcow2
+            local qemu_cmd=(qemu-system-x86_64)
+            local fw_args=(-bios /usr/share/ovmf/OVMF.fd)
+            local tpm_args=()
+            ssh_port=2222
+            if [ "$mode" = fde ]; then
+              ssh_port=2223
+              serial_log=gate-fde-serial.log
+              drive=gate-fde.qcow2
+              start_swtpm || return 1
+              qemu_cmd=(enosys -s io_uring_setup -- qemu-system-x86_64)
+              fw_args=(-machine q35 -global ICH9-LPC.disable_s3=1
+                       -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd
+                       -drive if=pflash,format=raw,file="$PWD/gate-OVMF_VARS.fd")
+              tpm_args=(-chardev socket,id=chrtpm,path="$tpm_socket"
+                        -tpmdev emulator,id=tpm0,chardev=chrtpm
+                        -device tpm-tis,tpmdev=tpm0)
+            fi
+            rm -f "$serial_log"
             # -smp 4, not 2: snapd sizes apparmor_parser jobs as
             # ncpu-2 with a floor of -j1, so 2 vCPUs forces the
             # single-threaded path during snap seeding.
-            qemu-system-x86_64 "${accel[@]}" -m 4096 -smp 4 \
-              -bios /usr/share/ovmf/OVMF.fd \
-              -drive file=gate-build/pc.img,if=virtio,format=raw,cache=unsafe \
+            "${qemu_cmd[@]}" "${accel[@]}" -m 4096 -smp 4 \
+              "${fw_args[@]}" "${tpm_args[@]}" \
+              -drive file="$drive",if=virtio,format=qcow2,cache=unsafe \
               -device virtio-vga -display none \
-              -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 \
+              -netdev user,id=net0,hostfwd=tcp:127.0.0.1:${ssh_port}-:22 \
               -device virtio-net-pci,netdev=net0 \
-              -serial file:gate-serial.log &
+              -serial file:"$serial_log" &
             qemu=$!
             echo "==> waiting for the gate image to accept SSH"
             # With ssh ordered after snapd.seeded (core-base-desktop
@@ -375,8 +435,49 @@ jobs:
               sleep 10
             done
             echo "never accepted SSH; serial tail:" >&2
-            tail -20 gate-serial.log >&2 || true
+            tail -20 "$serial_log" >&2 || true
             return 1
+          }
+
+          check_plain_fallback() {
+            echo "==> checking plain fallback is unencrypted"
+            sshg 'sudo -n sh -s' <<'PLAIN_CHECK'
+          set -eu
+          if lsblk -no FSTYPE | grep -qx crypto_LUKS; then
+            echo "unexpected crypto_LUKS in plain fallback"
+            lsblk -o NAME,FSTYPE,LABEL,PARTLABEL
+            exit 1
+          fi
+          lsblk -no LABEL | grep -qx ubuntu-data || {
+            echo "missing unencrypted ubuntu-data"; exit 1; }
+          lsblk -no LABEL | grep -qx ubuntu-save || {
+            echo "missing unencrypted ubuntu-save"; exit 1; }
+          lsblk -o NAME,FSTYPE,LABEL,PARTLABEL
+          PLAIN_CHECK
+          }
+
+          check_fde_state() {
+            echo "==> checking encrypted FDE state"
+            sshg 'sudo -n sh -s' <<'FDE_CHECK'
+          set -eu
+          sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-* | tr -d ' ')
+          echo "SecureBoot=$sb"
+          [ "$sb" = 1 ] || { echo "Secure Boot is not enabled"; exit 1; }
+          [ -c /dev/tpm0 ] || { echo "no /dev/tpm0"; exit 1; }
+          for label in ubuntu-save-enc ubuntu-data-enc; do
+            blkid -L "$label" >/dev/null || { echo "missing $label"; exit 1; }
+          done
+          lsblk -o NAME,FSTYPE,LABEL,PARTLABEL
+          dmsetup ls | grep -q '^ubuntu-data' || {
+            echo "ubuntu-data not mapped"; exit 1; }
+          dmsetup ls | grep -q '^ubuntu-save' || {
+            echo "ubuntu-save not mapped"; exit 1; }
+          data_size=$(lsblk -bno SIZE,PARTLABEL |
+            awk '$2 == "ubuntu-data" { print $1 }')
+          echo "ubuntu-data size: ${data_size:-unknown}"
+          [ "${data_size:-0}" -gt 10737418240 ] || {
+            echo "ubuntu-data did not extend"; exit 1; }
+          FDE_CHECK
           }
 
           # A failed seed change parks in Wait status: snapd's resume path
@@ -407,75 +508,89 @@ jobs:
           DIAG
           }
 
-          echo "==> cold boot: waiting for snap seeding"
-          boot_vm || exit 1
-          seeded=0
-          resumed=0
-          dumped=0
-          i=0
-          while [ "$i" -lt 180 ]; do
-            i=$((i + 1))
-            if sshg 'systemctl is-active --quiet snapd.seeded'; then seeded=1; break; fi
-            if [ $((i % 6)) -eq 0 ]; then
-              echo "+$((i * 10))s: seeded=$(sshg 'systemctl is-active snapd.seeded' 2>/dev/null || echo unreachable)"
-            fi
-            # Park check every 2 min. While the guest reboots the status
-            # line prints "unreachable" and the loop keeps polling.
-            if [ $((i % 12)) -eq 0 ] && seed_stalled; then
-              echo "==> seed change errored and snapd parked it (no task running)"
-              dump_seed_diagnostics
-              dumped=1
-              if [ "$resumed" -eq 1 ] || [ "$i" -ge 150 ]; then
-                echo "::error::seed change errored and snapd left it parked (resumed=$resumed, iteration $i/180)" >&2
-                break
+          cold_boot_seed() {
+            local mode=$1
+            local seeded=0 resumed=0 dumped=0 i=0
+            echo "==> cold boot (${mode}): waiting for snap seeding"
+            boot_vm "$mode" || return 1
+            while [ "$i" -lt 180 ]; do
+              i=$((i + 1))
+              if sshg 'systemctl is-active --quiet snapd.seeded'; then seeded=1; break; fi
+              if [ $((i % 6)) -eq 0 ]; then
+                echo "+$((i * 10))s: seeded=$(sshg 'systemctl is-active snapd.seeded' 2>/dev/null || echo unreachable)"
               fi
-              resumed=1
-              echo "::warning::rebooting the gate guest so snapd resumes the parked seed change"
-              (sshg 'sudo systemctl reboot' >/dev/null 2>&1 &)
+              # Park check every 2 min. While the guest reboots the status
+              # line prints "unreachable" and the loop keeps polling.
+              if [ $((i % 12)) -eq 0 ] && seed_stalled; then
+                echo "==> seed change errored and snapd parked it (no task running)"
+                dump_seed_diagnostics
+                dumped=1
+                if [ "$resumed" -eq 1 ] || [ "$i" -ge 150 ]; then
+                  echo "::error::seed change errored and snapd left it parked (resumed=$resumed, iteration $i/180)" >&2
+                  break
+                fi
+                resumed=1
+                echo "::warning::rebooting the gate guest so snapd resumes the parked seed change"
+                (sshg 'sudo systemctl reboot' >/dev/null 2>&1 &)
+              fi
+              sleep 10
+            done
+            if [ "$seeded" != 1 ]; then
+              [ "$dumped" -eq 1 ] || dump_seed_diagnostics
+              echo "::error::snap seeding did not finish within 30 minutes (${mode})" >&2
+              return 1
             fi
-            sleep 10
-          done
-          if [ "$seeded" != 1 ]; then
-            [ "$dumped" -eq 1 ] || dump_seed_diagnostics
-            echo "::error::snap seeding did not finish within 30 minutes" >&2
-            exit 1
-          fi
+          }
+
+          warm_boot_session() {
+            local mode=$1
+            local ok=0 got=0 attempt i
+            for attempt in 1 2; do
+              echo "==> warm boot attempt ${attempt} (${mode})"
+              if ! boot_vm "$mode"; then stop_qemu; sleep 5; continue; fi
+              if [ "$mode" = fde ] && ! check_fde_state; then
+                echo "--- FDE serial tail:" >&2
+                tail -20 gate-fde-serial.log >&2 || true
+                stop_qemu
+                sleep 5
+                continue
+              fi
+
+              echo "==> waiting for the GNOME session"
+              got=0
+              for i in $(seq 1 48); do
+                if sshg 'pgrep -x gnome-shell' >/dev/null 2>&1; then got=1; break; fi
+                if [ $((i % 6)) -eq 0 ]; then
+                  echo "+$((i * 10))s: $(sshg 'systemctl is-active snapd.seeded gdm graphical.target 2>/dev/null | tr "\n" " "; loginctl list-sessions --no-legend | wc -l' 2>/dev/null || echo unreachable)"
+                fi
+                sleep 10
+              done
+              if [ "$got" = 1 ]; then ok=1; break; fi
+
+              # Dump while the VM is still alive.
+              echo "--- jobs:" >&2; sshg 'systemctl list-jobs --no-pager' >&2 || true
+              echo "--- gdm:" >&2; sshg 'systemctl status gdm --no-pager | tail -12' >&2 || true
+              echo "--- gdm journal:" >&2; sshg 'sudo journalctl -b -u gdm --no-pager | tail -25' >&2 || true
+              echo "::warning::attempt ${attempt} (${mode}) did not reach the session"
+              stop_qemu
+              sleep 5
+            done
+            sshg 'echo "--- sessions:"; loginctl list-sessions --no-legend; echo "--- procs:"; pgrep -a gnome-shell || true' || true
+
+            [ "$ok" = 1 ] || return 1
+            if ! sshg 'loginctl list-sessions --no-legend | grep -q "seat0"'; then
+              echo "::error::no session on seat0 (autologin did not take)" >&2
+              return 1
+            fi
+          }
+
+          cold_boot_seed plain || exit 1
           echo "==> seeded; rebooting for the session check"
           stop_qemu
           sleep 5
 
-          ok=0
-          for attempt in 1 2; do
-            echo "==> warm boot attempt ${attempt}"
-            if ! boot_vm; then stop_qemu; continue; fi
-
-            echo "==> waiting for the GNOME session"
-            got=0
-            for i in $(seq 1 48); do
-              if sshg 'pgrep -x gnome-shell' >/dev/null 2>&1; then got=1; break; fi
-              if [ $((i % 6)) -eq 0 ]; then
-                echo "+$((i * 10))s: $(sshg 'systemctl is-active snapd.seeded gdm graphical.target 2>/dev/null | tr "\n" " "; loginctl list-sessions --no-legend | wc -l' 2>/dev/null || echo unreachable)"
-              fi
-              sleep 10
-            done
-            if [ "$got" = 1 ]; then ok=1; break; fi
-
-            # Dump while the VM is still alive.
-            echo "--- jobs:" >&2; sshg 'systemctl list-jobs --no-pager' >&2 || true
-            echo "--- gdm:" >&2; sshg 'systemctl status gdm --no-pager | tail -12' >&2 || true
-            echo "--- gdm journal:" >&2; sshg 'sudo journalctl -b -u gdm --no-pager | tail -25' >&2 || true
-            echo "::warning::attempt ${attempt} did not reach the session"
-            stop_qemu
-            sleep 5
-          done
-          sshg 'echo "--- sessions:"; loginctl list-sessions --no-legend; echo "--- procs:"; pgrep -a gnome-shell || true' || true
-
-          if [ "$ok" != 1 ]; then
+          if ! warm_boot_session plain; then
             echo "::error::GNOME session did not start; failing before publish" >&2
-            exit 1
-          fi
-          if ! sshg 'loginctl list-sessions --no-legend | grep -q "seat0"'; then
-            echo "::error::no session on seat0 (autologin did not take)" >&2
             exit 1
           fi
 
@@ -494,9 +609,41 @@ jobs:
           fi
           echo "==> print gate passed"
 
+          check_plain_fallback || {
+            echo "::error::plain fallback is not an unencrypted install" >&2
+            exit 1
+          }
+
           echo "==> boot gate passed: autologin session running gnome-shell"
           stop_qemu
-          rm -rf gate-build
+          rm -f gate-plain.qcow2
+          sleep 5
+
+          echo "==> FDE gate: Secure Boot + swtpm encrypted first boot"
+          cold_boot_seed fde || {
+            echo "::error::FDE cold boot or snap seeding failed" >&2
+            exit 1
+          }
+          if ! check_fde_state; then
+            echo "::error::FDE first-boot state check failed" >&2
+            tail -40 gate-fde-serial.log >&2 || true
+            tail -40 gate-swtpm.log >&2 || true
+            exit 1
+          fi
+          echo "==> FDE seeded; rebooting for auto-unlock and session check"
+          stop_qemu
+          sleep 5
+
+          if ! warm_boot_session fde; then
+            echo "::error::FDE auto-unlock or GNOME session failed" >&2
+            exit 1
+          fi
+
+          echo "==> FDE gate passed: encrypted install, auto-unlock and session"
+          stop_qemu
+          rm -rf gate-build gate-plain.qcow2 gate-fde.qcow2 \
+            gate-OVMF_VARS.fd gate-fde-tpm gate-swtpm.log gate-swtpm.pid \
+            gate-fde-serial.log
 
       - name: Build image
         # No --user / --autologin / --root-password / --ssh-authorized-keys:

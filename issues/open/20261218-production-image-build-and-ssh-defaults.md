@@ -114,6 +114,15 @@ Related roadmap items:
    for sshd, safe defaults plus development overrides avoid runtime
    branching entirely. Do not use a mutable marker file.
 
+7. **Production requires encrypted storage.** Production models use
+   `storage-safety: encrypted` (with `grade: secured`, which also
+   requires Secure Boot and TPM-backed FDE). User data must not be
+   stored unencrypted, and a production image must never silently fall
+   back to unencrypted storage. A device without Secure Boot and a
+   usable TPM 2.0 must be refused before the installer writes the disk;
+   snapd's first-boot refusal is only the backstop. A non-TPM
+   passphrase unlock flow is not implemented and is not assumed here.
+
 ## Proposed staged work
 
 1. **Base-safe defaults and dev override (can be done before production
@@ -125,8 +134,12 @@ Related roadmap items:
 2. **Production model and snap prerequisites.** Publish components to
    the store, publish the gadget with snap-ID connections, resolve the
    base snap/model story (the custom desktop base is not currently
-   store-published), move off `grade: devel` where required, and obtain
-   the properly signed production model through the brand-key process.
+   store-published), move off `grade: devel` where required, set
+   `storage-safety: encrypted` and `grade: secured`, and obtain the
+   properly signed production model through the brand-key process.
+   Add the installer preflight that refuses non-TPM/non-Secure-Boot
+   devices before writing the disk
+   (`20261221-installer-preflight-encryption-check.md`).
 3. **Production image builder.** Add and test the strict
    `build-production.sh` contract once signed inputs exist. Keep the
    developer `build.sh` path working throughout.
@@ -148,6 +161,9 @@ Related roadmap items:
   authenticating.
 - Developer images still build, expose the test SSH settings needed by
   VM automation, and keep the existing developer workflow.
+- Production model has `storage-safety: encrypted` and `grade: secured`;
+  production install refuses to write the disk without Secure Boot and
+  a usable TPM 2.0, and the installed system is encrypted.
 - Production image boots, completes first-boot setup, starts the
   desktop, and refreshes an asserted snap; the MOTD and terminal labels
   describe Ubuntu Core Desktop and the host shell accurately.
