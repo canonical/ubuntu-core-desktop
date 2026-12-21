@@ -847,6 +847,9 @@ if nm_by_name == "1":
                  "network-observe", "network-setup-control",
                  "network-setup-observe", "ppp"):
         connections.append((f"network-manager:{plug}", f"system:{plug}"))
+    # The store declaration lets the snap's own nmcli plug connect to its
+    # service slot; an unasserted build needs the gadget to do it.
+    connections.append((f"{nm}:nmcli", f"{nm}:service"))
 
 header = next(i for i, line in enumerate(lines) if line.strip() == "connections:")
 end = next((i for i in range(header + 1, len(lines))
@@ -1086,6 +1089,7 @@ if nm_by_name == "1":
                  "network-observe", "network-setup-control",
                  "network-setup-observe", "ppp"):
         connections.append((f"network-manager:{plug}", f"system:{plug}"))
+    connections.append((f"{nm}:nmcli", f"{nm}:service"))
 
 header = next(i for i, line in enumerate(lines) if line.strip() == "connections:")
 end = next((i for i in range(header + 1, len(lines))
