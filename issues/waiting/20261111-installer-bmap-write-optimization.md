@@ -1,11 +1,22 @@
+---
+upstream:
+  - https://github.com/canonical/curtin/pull/72
+  - https://github.com/canonical/curtin/pull/73
+waiting_since: 2026-12-07
+---
 # Installer writes should use bmap block maps: 4.8 GiB not 21.5 GB
 
-One-line root cause found; recommended fix is a small curtin MR plus a
-one-command build-pipeline step.
+Local work is done. The installer is superseded by the minimal flasher
+(20261209-minimal-installer-flasher.md), which writes bmap ranges
+natively in Go; the upstream curtin PRs remain for MAAS and other
+curtin users. Waiting on review of canonical/curtin#72 (dd-zst
+support) and #73 (bmap writer, stacked on #72).
 
 ## Impact / Priority
 
-Every install writes the FULL image stream to the target — ~21.5 GB
+Priority: Medium. Installer impact is resolved by the flasher; the
+remaining impact is on curtin users such as MAAS. Every raw-image
+install writes the FULL image stream to the target — ~21.5 GB
 including ~14G of padding/zeros the target does not need — where a
 bmap-block-map write needs only the 4.8 GiB of allocated extents.
 Install time scales with --image-size (a 50G image would write 50G);
