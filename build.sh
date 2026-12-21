@@ -769,6 +769,7 @@ connections.extend([
     (f"{session}:wayland-client", f"{session}:wayland"),
     (f"{session}:dot-hidden", "snapd:personal-files"),
     (f"{session}:pictures-directory", "snapd:personal-files"),
+    (f"{session}:dot-local-share-keyrings", "snapd:personal-files"),
     (f"{session}:dot-local-share-nautilus", "snapd:personal-files"),
     (f"{session}:dot-local-share-gvfs-metadata", "snapd:personal-files"),
     (f"{session}:shell-session-locale-files", "snapd:personal-files"),
