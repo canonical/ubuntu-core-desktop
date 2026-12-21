@@ -123,12 +123,30 @@ blocks auto-refresh instead (worse trade) — don't reach for it as a fix.
   expected, not a failure. If a post-install reboot run does wedge, the
   installed disk is still fine: boot it in a fresh QEMU (convert the
   qcow2 and resize it if it was written to a smaller target).
-- FDE (`storage-safety: prefer-encrypted`): without a TPM the build
-  falls back to the unencrypted flow and boots fine. With swtpm in
-  QEMU, the boot died silently after TPM measurement (systemd-stub used
-  the TPM, no further kernel serial output, no partitions created) —
-  treat the encrypted path as unverified until investigated separately,
-  don't assume it works the same as the unencrypted fallback.
+- FDE (`storage-safety: prefer-encrypted`) works on the dangerous model
+  when the hardware path is present (UEFI Secure Boot + TPM 2.0):
+  first boot creates LUKS containers for `ubuntu-save` and
+  `ubuntu-data`, extends `ubuntu-data` to fill the disk, and later
+  boots unlock automatically. Without a TPM, or with Secure Boot off,
+  it falls back to unencrypted partitions. The required QEMU setup:
+  - `-machine q35` (plus `-global ICH9-LPC.disable_s3=1`);
+  - OVMF Secure Boot pflash pair: read-only
+    `/usr/share/OVMF/OVMF_CODE_4M.secboot.fd` and a writable copy of
+    `/usr/share/OVMF/OVMF_VARS_4M.ms.fd`;
+  - swtpm started with `--tpm2` and `-device tpm-tis,tpmdev=tpm0`;
+  - keep the disk, OVMF variable store and swtpm state together across
+    runs: TPM-sealed keys only unseal with the same trio.
+  `run-qemu.sh --secure-boot --tpm` sets all of this up (state under
+  the build dir), and `--no-io-uring` adds the QEMU workaround below.
+  Two failure modes look like "silent death after TPM measurement":
+  - OVMF Secure Boot pflash on the default `pc`/i440fx machine (no
+    `-machine q35`) hangs in firmware at 100% CPU with no kernel serial
+    output; the TPM may show a few commands/state writes first. Use
+    q35.
+  - QEMU 10.2.x can lose TPM emulator commands through its io_uring
+    main loop, stalling firmware measurements (see QEMU work item
+    4581). Run QEMU under `enosys -s io_uring_setup --` to force the
+    epoll loop if a TPM measurement stall is seen.
 - "GPT: Primary header thinks Alt. header is not at the end of the disk
   ... Use GNU Parted to correct GPT errors" on the first boot after an
   install is EXPECTED, not a failure: the image (and its GPT) ends at

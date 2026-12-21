@@ -105,6 +105,11 @@ bridge wait. Pin each VM's MAC (`--mac`) so its DHCP address can be
 found via the ARP table (below). `--overlay PATH` boots through a
 persistent qcow2 overlay backed by the image (created if missing), so
 the image is only read and guest writes accumulate in `PATH`.
+`--secure-boot` (OVMF Microsoft keys) and `--tpm` (swtpm 2.0, state
+under the build dir) switch to the q35 machine and test the encrypted
+FDE path; keep the disk, OVMF variables and swtpm state together across
+runs. `--no-io-uring` wraps QEMU in `enosys` to avoid the QEMU 10.2.x
+TPM measurement hang (see boot-diagnostics.md).
 
 VM bridge setups differ — don't assume two of them share one bridge
 (confirmed 2026-10-27). LXD's bridge is SOCKET-ACTIVATED, not a boot

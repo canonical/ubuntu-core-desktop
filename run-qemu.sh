@@ -4,8 +4,8 @@
 #
 # Usage: ./run-qemu.sh [--vnc] [--vnc-display N] [--build-dir DIR]
 #                      [--image PATH] [--overlay PATH] [--net bridge|user]
-#                      [--mac ADDR] [--bridge NAME]
-#                      [--serial-socket PATH] [--help]
+#                      [--mac ADDR] [--bridge NAME] [--secure-boot] [--tpm]
+#                      [--no-io-uring] [--serial-socket PATH] [--help]
 #
 # The default image is <build-dir>/pc.img. build.sh bakes --user
 # accounts straight into the image (no seed ISO either way) and ALWAYS
@@ -46,6 +46,15 @@ Options:
                       (default: 52:54:00:a1:b2:c5). Bridge mode only.
   --bridge NAME       Network bridge to attach the VM to
                       (default: lxdbr0). Bridge mode only.
+  --secure-boot       Use OVMF Secure Boot firmware with the Microsoft
+                      keys (q35 machine). A writable variable store is
+                      kept in <build-dir>/OVMF_VARS_4M.ms.fd and reused
+                      across runs so TPM-sealed keys can be unsealed.
+  --tpm               Attach a swtpm 2.0 TPM (q35 machine, tpm-tis) and
+                      keep its state in <build-dir>/swtpm-state. Combine
+                      with --secure-boot for the encrypted FDE path.
+  --no-io-uring       Wrap QEMU with enosys to deny io_uring_setup,
+                      avoiding a QEMU 10.2.x TPM measurement hang.
   --serial-socket PATH  Unix socket for the VM serial console
                       (default: /tmp/ucd-vm-serial.sock). Connect with:
                         nc -U PATH
@@ -77,6 +86,9 @@ serial_socket="/tmp/ucd-vm-serial.sock"
 vnc_display="1"
 want_vnc=0
 bridge_opts=0
+secure_boot=0
+tpm=0
+no_io_uring=0
 qemu_extra=()
 
 while [[ $# -gt 0 ]]; do
@@ -104,6 +116,9 @@ while [[ $# -gt 0 ]]; do
         --bridge)
             [[ $# -ge 2 ]] || usage_error "--bridge needs an argument"
             vm_bridge="$2"; bridge_opts=1; shift 2 ;;
+        --secure-boot) secure_boot=1; shift ;;
+        --tpm) tpm=1; shift ;;
+        --no-io-uring) no_io_uring=1; shift ;;
         --serial-socket)
             [[ $# -ge 2 ]] || usage_error "--serial-socket needs an argument"
             serial_socket="$2"; shift 2 ;;
@@ -239,14 +254,82 @@ else
                -device virtio-net-pci,netdev=net0)
 fi
 
-exec qemu-system-x86_64 \
+# Optional UEFI Secure Boot and TPM. The OVMF Secure Boot build hangs in
+# this QEMU/OVMF pair on the default pc machine, so both options select
+# q35. The variable store and TPM state must persist with the disk for
+# TPM-sealed keys to unseal on reboot.
+machine_args=()
+firmware_args=(-bios /usr/share/ovmf/OVMF.fd)
+if [[ $secure_boot == 1 || $tpm == 1 ]]; then
+    machine_args=(-machine q35 -global ICH9-LPC.disable_s3=1)
+fi
+if [[ $secure_boot == 1 ]]; then
+    sb_code=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd
+    sb_vars_src=/usr/share/OVMF/OVMF_VARS_4M.ms.fd
+    for f in "$sb_code" "$sb_vars_src"; do
+        [[ -f $f ]] || usage_error "--secure-boot needs $f (install the ovmf package)"
+    done
+    mkdir -p -- "$build_dir"
+    sb_vars="${build_dir}/OVMF_VARS_4M.ms.fd"
+    [[ -f $sb_vars ]] || cp -- "$sb_vars_src" "$sb_vars"
+    firmware_args=(-drive if=pflash,format=raw,readonly=on,file="$sb_code" \
+                   -drive if=pflash,format=raw,file="$sb_vars")
+fi
+
+tpm_args=()
+swtpm_pid=""
+tpm_socket=""
+cleanup_tpm() {
+    if [[ -n $swtpm_pid ]] && kill -0 "$swtpm_pid" 2>/dev/null; then
+        kill "$swtpm_pid" 2>/dev/null || true
+    fi
+    if [[ -n $tpm_socket ]]; then
+        rm -f -- "$tpm_socket"
+    fi
+    rm -f -- "${build_dir}/swtpm.pid" 2>/dev/null || true
+}
+trap cleanup_tpm EXIT
+if [[ $tpm == 1 ]]; then
+    command -v swtpm >/dev/null 2>&1 \
+        || usage_error "--tpm needs swtpm (install the swtpm package)"
+    mkdir -p -- "${build_dir}/swtpm-state"
+    chmod 700 -- "${build_dir}/swtpm-state" 2>/dev/null || true
+    tpm_socket="/tmp/ucd-vm-swtpm.$$.sock"
+    rm -f -- "$tpm_socket"
+    swtpm socket --tpm2 \
+        --tpmstate dir="${build_dir}/swtpm-state" \
+        --ctrl type=unixio,path="$tpm_socket" \
+        --pid file="${build_dir}/swtpm.pid" \
+        --log file="${build_dir}/swtpm.log",level=2,truncate \
+        --terminate --daemon
+    for _ in $(seq 50); do
+        [[ -S $tpm_socket ]] && break
+        sleep 0.1
+    done
+    [[ -S $tpm_socket ]] || usage_error "swtpm socket did not appear"
+    swtpm_pid=$(cat "${build_dir}/swtpm.pid" 2>/dev/null || true)
+    tpm_args=(-chardev socket,id=chrtpm,path="$tpm_socket" \
+              -tpmdev emulator,id=tpm0,chardev=chrtpm \
+              -device tpm-tis,tpmdev=tpm0)
+fi
+
+qemu_cmd=(qemu-system-x86_64)
+if [[ $no_io_uring == 1 ]]; then
+    command -v enosys >/dev/null 2>&1 \
+        || usage_error "--no-io-uring needs enosys"
+    qemu_cmd=(enosys -s io_uring_setup -- qemu-system-x86_64)
+fi
+
+"${qemu_cmd[@]}" \
   -enable-kvm \
   -m 8192 \
   -smp 4 \
   -cpu host \
   -global isa-fdc.fdtypeA=none \
   -global isa-fdc.fdtypeB=none \
-  -bios /usr/share/ovmf/OVMF.fd \
+  "${machine_args[@]}" \
+  "${firmware_args[@]}" \
+  "${tpm_args[@]}" \
   "${drive_args[@]}" \
   -device virtio-vga-gl,edid=on,xres=1050,yres=1050 \
   "${display_args[@]}" \
