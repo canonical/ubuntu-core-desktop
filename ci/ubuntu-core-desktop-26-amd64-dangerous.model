@@ -1,5 +1,6 @@
 type: model
 authority-id: UJySllegsYenHktWHqU1R1PAk9FzxMoj
+revision: 2
 series: 16
 brand-id: UJySllegsYenHktWHqU1R1PAk9FzxMoj
 model: ubuntu-core-desktop-26-amd64-dangerous
@@ -69,9 +70,24 @@ snaps:
     name: mesa-2404
     type: app
   -
+    default-channel: latest/stable
+    id: QZqEQWHOtcwEal2DiSXdMEvvHXFcXkkh
+    name: gnome-core26
+    type: app
+  -
+    default-channel: latest/stable
+    id: PbCvWDDwzZOUyXkMjEqt1e09TQHsJJOH
+    name: mesa-2604
+    type: app
+  -
     default-channel: 26/stable
     id: dVK2PZeOLKA7vf1WPCap9F8luxTk9Oll
     name: avahi
+    type: app
+  -
+    default-channel: latest/stable
+    id: m1eQacDdXCthEwWQrESei3Zao3d5gfJF
+    name: cups
     type: app
   -
     default-channel: 26/stable
@@ -79,7 +95,7 @@ snaps:
     name: bluez
     type: app
   -
-    default-channel: 24/stable
+    default-channel: 26/stable
     id: XRBwbVdB9HsebMqoM9H9SKw5DRAfc4is
     name: upower
     type: app
@@ -99,16 +115,16 @@ snaps:
     name: ubuntu-desktop-init
     type: app
 storage-safety: prefer-encrypted
-timestamp: 2026-10-09T23:23:56Z
+timestamp: 2026-12-21T00:46:03Z
 sign-key-sha3-384: B55Ji_hfo6XxL5cQQpl6ONjVDelaVrcT-K-trKU1ZzzplG2q1mw-8aDRTWyXza5S
 
-AcLBcwQAAQoAHRYhBK1p6e/18ZZqDcT1BvlkgnR2/T1ZBQJqyXeMAAoJEPlkgnR2/T1ZkLwP/iTY
-9NbSTfY72ow4ukLMi5CFjF3illPnodUt5vyBB2Yj+srsFPUBlrhnsh+w025hrsESvFcZYTqJ9rzM
-jse4klEX5Q6eaaZLDCw0j5W6tY7bFLq15v6PeXuaPQLHMGjCxuHcdyQ4kDWo2wA+iNU9LgrHcB1o
-Mj0b0MRkQpVz37rGIaiAGoBCSXzldpqxo4NxfdaAkY+Usssr/XZYFWdIci7IY3VlRIYp9wlTcURf
-rDzlJKd7OdA8atMzPFcd5mpM26PDU6OCE9/lHjm6Cbr/LkqIjBKDcJLCtVVDif6k0KQLikHOzPYC
-JJp5kEl7C+z8anRV2Z3YjghYXXAbenKFl/HlCQoEsVBxJ4GDkURUxs/jgnDvbRMtVHWO7MPkdewm
-5jw63HnYoR42ij2ypy7zUC6bSjb5vacjaPN699m1r/f7d/jjeXBRHLmUOALn7PQxsCHf9qOi+wwR
-Q3j0wKDTbwJU1HFBX5bmGnBXhLpp8PuPWKd0Y3CJN3pBKuTPovvyQYGWaNHc6yojWGBWN01t4M4h
-/KMf/yq4B33Z0I+FaaV7jYObBZDCdn5jVianM06Lu1UIAvJcr1Dehp/9Q7mlNvzvP+bAmenNShEV
-atjl22xbK1prwaDMBah3yW29dBj0xSIzKhs9xPVEMp46HhZwKAomB4jxaTPlKjgCIU19XCPl
+AcLBcwQAAQoAHRYhBK1p6e/18ZZqDcT1BvlkgnR2/T1ZBQJrKHbLAAoJEPlkgnR2/T1ZU10QAJRs
+EdudLYtMB8ze9W0KF3lVCslpuxh84F28I5Xv4kNNmZ59wD2afOLNjQhk28RYPBuZ5VXSibJz/V9y
+J8tXdsxcGrHI5rRe2oNHAC1iN73jUmkr1Zr2X86tWPfV2B44BhiggtlljGbQnjraOMyrCYXgfxX5
+VvzgXcaiY2jzyq5MZRwauKYo8KyYS4CuSTgRSy9mmzCPG1KbVtMo225fXDQoK3N8IeFL9dpXqIPE
+VOQVYFpWS79FYjd99pUXdM7AfrQcFV2hOJJE0+0i6AWGWwv09E9khKASkKlgyEe22xIvVILfx5kG
+iQN523xBAVh7pJk3NV0JJxpevjQlNaWcTWD80uPJlxE6Jum7XG/Wlie5V16wRuy9OBGdeICRvVlF
+MT/L/yzMaWvcH/c4V7mQn4NHa1M7HHOS7wduaNQQlUxb8Ff+p8POB4TXbG6ohWbY2O8+6LUJ4+54
+FHhNUpuUPPlU6y1wtnTqZg/UgpY96BYYEJnkVpuR2jzrXX+Wj4hqh7R4UiDIdWoSkOUTRq2aqwOM
+92LnreC2NQ+w2t5nkerli3i9QIw0kASZkyBvIE7GwaMnvqAzgQ796EMmKVJsyE9An7ztve3JuTN4
+ExaE/1l1T9Dz+8xuwbu5Y6Can6m/6aYiNswCwbDpXeDnA66PmeTSBP6wLGZvfb0J2GKIbCY4

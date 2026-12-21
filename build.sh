@@ -594,6 +594,52 @@ connections.extend([
     ("colord:raw-usb", "system:raw-usb"),
     ("colord:polkit", "system:polkit"),
     ("colord:home", "system:home"),
+    # OpenPrinting CUPS provider snap: cupsd is the print scheduler and
+    # cups-browsed/ippeveprinter advertise printers over DNS-SD.
+    #   session:cups-control -> cups:cups-control
+    #     the session clients (gnome-control-center, gsd-print-
+    #     notifications, GTK/Qt print backends) reach the cupsd socket.
+    #   gnome-desktop-runtime:cups-control -> cups:cups-control
+    #     the cups-pk-helper mechanism daemon in the runtime administers
+    #     queues through the snap-level cups-control plug.
+    #   gnome-desktop-runtime:polkit -> system:polkit
+    #     delivers the helper's polkit action XML and authorizes its
+    #     CheckAuthorization calls.
+    #   cups:avahi-control -> avahi:avahi-control
+    #     DNS-SD printer discovery (without it cupsd cannot publish or
+    #     browse services, so the panel shows no network printers).
+    #   cups:raw-usb / cups:network / cups:network-bind
+    #     cupsd's own access to USB printers, IPP/network printers, and
+    #     its listening socket.
+    # The cups snap's own CLI apps (lp, lpstat, lpadmin, lpinfo) plug
+    # cups-host, but its store snap-declaration allows that plug only
+    # on a core slot, so it cannot be connected to the cups snap's own
+    # app slot on Core; they use the snap's network plug instead.
+    (f"{session}:cups-control",
+     "m1eQacDdXCthEwWQrESei3Zao3d5gfJF:cups-control"),
+    ("cups:avahi-control", "dVK2PZeOLKA7vf1WPCap9F8luxTk9Oll:avahi-control"),
+    ("gnome-desktop-runtime:cups-control",
+     "m1eQacDdXCthEwWQrESei3Zao3d5gfJF:cups-control"),
+    ("gnome-desktop-runtime:polkit", "system:polkit"),
+    # cups-pk-helper (libcups) needs the runtime's snap-level network
+    # plug for IPP service hostname resolution and inet sockets.
+    ("gnome-desktop-runtime:network", "system:network"),
+    ("cups:raw-usb", "system:raw-usb"),
+    ("cups:network", "system:network"),
+    ("cups:network-bind", "system:network-bind"),
+    # The session's avahi-observe plug: gnome-control-center and
+    # gsd-print-notifications (via libcups) probe org.freedesktop.Avahi
+    # for DNS-SD printer discovery; the avahi snap provides the
+    # avahi-observe slot.
+    (f"{session}:avahi-observe",
+     "dVK2PZeOLKA7vf1WPCap9F8luxTk9Oll:avahi-observe"),
+    # snap-store provides org.freedesktop.PackageKit on the session bus
+    # (store id gjf3IPXoRiipCu9K0kVu52f0H56fIksg, slot
+    # packagekit-session; its snap-declaration allows connection for
+    # that name). The Printers panel uses it for
+    # org.freedesktop.PackageKit.Modify.InstallPrinterDrivers.
+    (f"{session}:packagekit-session",
+     "gjf3IPXoRiipCu9K0kVu52f0H56fIksg:packagekit-session"),
     # Accessibility provider snap: the image's ONE org.a11y.Bus
     # activation source (assert_single_a11y_bus_provider). dbus slots
     # are deny-auto-connection in the base declaration, so every edge
@@ -998,6 +1044,17 @@ connections.extend([
     (f"{session}:bluez", "JmzJi9kQvHUWddZ32PDJpBRXUpGRxvNS:service"),
     (f"{session}:shell-config-files", "system:system-files"),
     (f"{session}:cups-control", "m1eQacDdXCthEwWQrESei3Zao3d5gfJF:cups-control"),
+    # OpenPrinting CUPS provider snap: cups:avahi-control -> avahi's
+    # avahi-control slot for DNS-SD printer discovery, plus cupsd's own
+    # raw-usb (USB printers), network (IPP/network printers) and
+    # network-bind (listening socket) connections. The snap's own CLI
+    # apps cannot connect their cups-host plug to the snap's app slot
+    # (store snap-declaration allows a core slot only) and use the
+    # network plug instead.
+    ("cups:avahi-control", "dVK2PZeOLKA7vf1WPCap9F8luxTk9Oll:avahi-control"),
+    ("cups:raw-usb", "system:raw-usb"),
+    ("cups:network", "system:network"),
+    ("cups:network-bind", "system:network-bind"),
     (f"{session}:x11", f"{session}:x11-server"),
     (f"{session}:wayland-client", f"{session}:wayland"),
     (f"{session}:plasma-core26", "plasma-core26-desktop:plasma-core26"),
@@ -2446,6 +2503,33 @@ polkit_socket_wants="${BUILD_DIR}/squashfs-root/usr/share/factory/writable/syste
 mkdir -p "${polkit_socket_wants}"
 ln -sfn /usr/lib/systemd/system/polkit-agent-helper.socket \
   "${polkit_socket_wants}/polkit-agent-helper.socket"
+# cups-browsed is disabled on the GNOME image: the Settings > Printers
+# device list comes from CUPS DNS-SD/Avahi discovery (lpinfo -v dnssd),
+# while the cups snap's run-cups-browsed config sets
+# BrowseRemoteProtocols "dnssd cups" and CreateIPPPrinterQueues All,
+# which mirrors local queues into implicitclass ghost printers and
+# triggers a cupsd->colord AddProfile AppArmor denial. The drop-in
+# skips the snap unit unless the opt-in marker file exists. /etc is
+# seeded at first boot from the factory writable tree, so write it to
+# both copies.
+if [[ ${desktop} == gnome ]]; then
+  for cups_browsed_systemd_dir in \
+    "${BUILD_DIR}/squashfs-root/etc/systemd/system" \
+    "${BUILD_DIR}/squashfs-root/usr/share/factory/writable/system-data/etc/systemd/system"
+  do
+    cups_browsed_dropin_dir="${cups_browsed_systemd_dir}/snap.cups.cups-browsed.service.d"
+    mkdir -p "${cups_browsed_dropin_dir}"
+    cat > "${cups_browsed_dropin_dir}/override.conf" <<'EOF'
+[Unit]
+# cups-browsed is intentionally not started on this image: the
+# Settings > Printers device list comes from CUPS DNS-SD/Avahi
+# discovery, while the cups snap's cups-browsed config mirrors
+# local queues into implicitclass ghost printers. Create this
+# marker file to opt back in.
+ConditionPathExists=/etc/ucd-cups-browsed-enabled
+EOF
+  done
+fi
 # /etc/ssh and /root are writable-paths, seeded at first boot from
 # usr/share/factory/writable/system-data/{etc/ssh,root} (see the
 # gdm3/sudoers handling below) -- so the squashfs's own /etc/ssh and

@@ -6,8 +6,8 @@
     "model": "ubuntu-core-desktop-26-arm64-dangerous",
     "display-name":"Ubuntu Core Desktop 26 (arm64) (dangerous)",
     "architecture": "arm64",
-    "revision": "0",
-    "timestamp": "2026-09-01T14:00:00Z",
+    "revision": "1",
+    "timestamp": "2026-12-21T00:45:39+00:00",
     "grade": "dangerous",
     "storage-safety": "prefer-encrypted",
     "base": "core26-desktop",
@@ -89,6 +89,12 @@
             "default-channel": "26/stable",
             "type": "app",
             "id": "dVK2PZeOLKA7vf1WPCap9F8luxTk9Oll"
+        },
+        {
+            "name": "cups",
+            "default-channel": "latest/stable",
+            "type": "app",
+            "id": "m1eQacDdXCthEwWQrESei3Zao3d5gfJF"
         },
         {
             "name": "bluez",

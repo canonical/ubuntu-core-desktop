@@ -1,5 +1,6 @@
 type: model
 authority-id: UJySllegsYenHktWHqU1R1PAk9FzxMoj
+revision: 1
 series: 16
 brand-id: UJySllegsYenHktWHqU1R1PAk9FzxMoj
 model: ubuntu-core-desktop-26-arm64-dangerous
@@ -74,12 +75,17 @@ snaps:
     name: avahi
     type: app
   -
+    default-channel: latest/stable
+    id: m1eQacDdXCthEwWQrESei3Zao3d5gfJF
+    name: cups
+    type: app
+  -
     default-channel: 26/stable
     id: JmzJi9kQvHUWddZ32PDJpBRXUpGRxvNS
     name: bluez
     type: app
   -
-    default-channel: 24/stable
+    default-channel: 26/stable
     id: XRBwbVdB9HsebMqoM9H9SKw5DRAfc4is
     name: upower
     type: app
@@ -99,16 +105,16 @@ snaps:
     name: ubuntu-desktop-init
     type: app
 storage-safety: prefer-encrypted
-timestamp: 2026-11-08T21:04:49Z
+timestamp: 2026-12-21T00:46:03Z
 sign-key-sha3-384: B55Ji_hfo6XxL5cQQpl6ONjVDelaVrcT-K-trKU1ZzzplG2q1mw-8aDRTWyXza5S
 
-AcLBcwQAAQoAHRYhBK1p6e/18ZZqDcT1BvlkgnR2/T1ZBQJq8OPxAAoJEPlkgnR2/T1ZktEP+wcv
-U70wwbYPJ9eyw9Ra5hXS/MIdaWwRa/BNBgzTw39i/PD5odGtJbu/3PZpDEIB3OAno0IiZQKCJycG
-/PcMtAofLbyssylFrPbm9JOmUiAh8SicdgOyNXe5wSBSj1E9cNvinNASBrUQuRgb2/pYgXsIP66e
-Ar7xeb+nyM6CzVQn2dUvBWGO2k7Oc43UfxHFa/nvoCyG9/SNGsP5SEEtqHHa4U473M+A/dg8Moos
-eimWIsLOUTn8nMBP3GuqlZ/Ej1Nx4jEMP3MEywqT5eDqikd888dqIP0MKP8/Dfzzg1zEzEDD4Cim
-JWaPi467N01Q++g+RdiyaXXNAXdFbFC0OGl2dgamxDjcsNw5f3T5sBL+ZH5c2AGpiEpR+D7+eMkc
-gi1YV4wakfCAenx7KFgG00XiNtlvIEcQXQHGsdgM+qmhrVK5b8gXsBusH915mnMqPywtCes3cOv3
-zp076xTXuIqjz5Pg0/Gu+eM0wU/FlryE89oYEa0ktyRqQAGXcSICa11EU+IJcWrNUmwHsL0jFi5j
-fQa+83g96fRqjrhADSbV68nMRtVbYSUV5qNBtmTgJfuXhOyxUsOKPoTo7jljM/5CgRvEWN4foTJP
-K9/RYCGt990Azy4gdbh/Gh4QyuEs3/1lV+Gfnzjdgut6EU61m5vIn/mnYai14Mo/3weCB1K7
+AcLBcwQAAQoAHRYhBK1p6e/18ZZqDcT1BvlkgnR2/T1ZBQJrKHbLAAoJEPlkgnR2/T1Zh6gP/RR2
++qIeK6X/LAHv3v4d5zpydIXiAd1Wdu3I8zrhM/KQCFk3/1wTjSC+9ejDzRvw+GEu676r25EyuAet
+ids8K8fnAgwp8rUdX2CGQfyHzYHy3MKeItZZXdWLtVYu4c02bjD76DxM3BG/ExFyG1hW55lCx7BW
+yL4ykAh3nZwMq61+sfyMDJYcvMB2qE2nRdmReiT7YV7pGuVyfnhQU5zgSBDRXlYBYBEoL/1eXk7Y
+K6madblYjHwGG0y0oCdJ6r0+ptv6534eIQNSJEr+SPb+XHNQsg8ABFQ0OQW24Xknip4KMoPfzyGG
+tJv6mjl0AoESZwksRZVwH0/vL+Ej0cv44WeV+UUqkUei3BuES6Z/UQ5m5BxEECV2Yg8SSa4HnYLp
+SYDEVnr2hnModpURgrkM7Ys/BmP8Lq3HjP3RIgtT0wAkSkxVQaKWQAoekQ7Cyt3iNIuPWs6K8/JR
+iyZ4O98VEJiKhzy6Lf8sLTFbk/ctT9ylIuq0usgXaT4a2sPn+wlyhOKB9PbQnrWkoKjYLaW2Q/Vd
+1lLo/KBDOg0ssfpSWWm84+GkwRpC81ITYQnq6YwqvMIDUAylH9LdV1FGzE77KjuK1qMZp15jOOxN
+yVaL/dC/ojYiZ7XLLea6W1WJ/BUIqOlB8PycafR3TtXGC4Yyxy5ACyLMPV9epkHeN5O/3X4j

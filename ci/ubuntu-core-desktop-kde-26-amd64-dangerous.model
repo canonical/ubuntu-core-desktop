@@ -1,5 +1,6 @@
 type: model
 authority-id: UJySllegsYenHktWHqU1R1PAk9FzxMoj
+revision: 1
 series: 16
 brand-id: UJySllegsYenHktWHqU1R1PAk9FzxMoj
 model: ubuntu-core-desktop-kde-26-amd64-dangerous
@@ -74,6 +75,11 @@ snaps:
     name: avahi
     type: app
   -
+    default-channel: latest/stable
+    id: m1eQacDdXCthEwWQrESei3Zao3d5gfJF
+    name: cups
+    type: app
+  -
     default-channel: 26/stable
     id: JmzJi9kQvHUWddZ32PDJpBRXUpGRxvNS
     name: bluez
@@ -89,16 +95,16 @@ snaps:
     name: ubuntu-desktop-init
     type: app
 storage-safety: prefer-encrypted
-timestamp: 2026-10-13T01:09:47Z
+timestamp: 2026-12-21T00:46:04Z
 sign-key-sha3-384: B55Ji_hfo6XxL5cQQpl6ONjVDelaVrcT-K-trKU1ZzzplG2q1mw-8aDRTWyXza5S
 
-AcLBcwQAAQoAHRYhBK1p6e/18ZZqDcT1BvlkgnR2/T1ZBQJqzYTbAAoJEPlkgnR2/T1ZiNAP/3dz
-tHx+XYt5Z3KEazuQLQz4CtEoVyYyUTf6kurrGm61dTKN4WJUT7Z0k59zI3OwmE4ybtsaq94Kfuqc
-9gP16C1wKhYgVGyyTW/Aa+BdUDIlp7Xg+zYNGlgFWdGV+bW2Hh+Pswg8ZnCvB4UAU+ZT5JSHQccg
-u71ODRbborJXd0SHS7z+gDdRLjBGZbVZ4JNhN4tsBO8iOnLHFtJZ9DfF0q3QLCvyo27VwwRULrVA
-pe6hhvIo2jBSzI3pd5HZld/7NNRfx3qMKENjd8Q32PhX7lo5LMboG1PLX/VUcDW+vewx5ZayMyno
-uDmLx/CDUCpZGTjH7ayKQzoM+gyg+idOGyqTfWxFW1Lg/8fiOWy33QwFLTDd/ZY6zbVa3x2e4iqn
-mxGqYYq93G6ZhOyb/xNq5xNcsvKiqwrWMQXaDlpwtbY6IvOBKiA2yUnzFfqg/Xha+xoiW2ytyfxv
-q6DgUnP+X+R1/99pn3Q5kcrcWtxY/DDBSdF1/9kH8IEPgSOMUusZlrjOHymTUi8g4WSRNbd4H+8C
-LMb/6kyLbNTmJ8XTz1v3yfDGQtzRYKknNVcX7adPLeAp6k5Eby00ezSntXuGU2cSKi2oh5CGNTZ0
-BAiIuJOEiKFiAoWd7jYyGw2QU4FCVa7VZeqahmotjih4I3hmaiBC24f5Mq5yaLyNOtKUy8CE
+AcLBcwQAAQoAHRYhBK1p6e/18ZZqDcT1BvlkgnR2/T1ZBQJrKHbMAAoJEPlkgnR2/T1ZbD8QAKRW
+Jjha+RNKAYUJTDWl5VrApslXrDp3/huHdbLQmRllCFDsaBOYid0+lh2TJt6y9caRk54Q9BWpzN3S
+FSaSQbuvYsZT5i3Yqwqmpm4Sg9MTNhdFrT3w1xy+IGZQ8Ko01cLPsFT6SOgVFCNYpSq3fstS/CkK
+3srz6ZDQI1/FpfyqtpKRpzGNPmBEpkaywriHaUG2gFmeNbzM97v2q0Pm8maXLZ7cxXpjXQqEmuNR
+XeboH6e+QiSQxhY2jJMqgH2dMwAL42hapG/bQtMk2D8nR4YyIK5xXsJz9GXJt2SXJgs8RG+X/fz/
+M+QoDCJvcrddvaC3fkMKC+MmKqoLWJO48CDqNJrV3mZcfXs28tEG7lm4zg5MkiqR32Df8UPtTykF
+VU1iWyfN+axwdhsAlC8IJVv6AT+MghRioCRhScTV+VVRsMEBVtatTkEovDgpGgCfeCisLxliEGFI
+2uR6GtuSv07/IZW9BwL/H+N06XpETfYLtvhe+Jh3Gua1CGjwwAgWNGOwoWIXMDOgLu6G0mf43Y2u
+qsgmw1XCsUs1jMHPyrgZywDBCAamWAHUZXGQVEpuuPMChbFVWWjpIn1FoMA6ETfUT3VMIj3K4TiS
+o8VQvtTcyt7y8VKS2tYOpImFQpJjNSeCpwgzNLCW9zL/3FB0rP44PIqWYeBHJcF3YafKmh0v
