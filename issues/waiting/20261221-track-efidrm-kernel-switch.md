@@ -68,9 +68,10 @@ only logged, so nothing breaks until the kernel changes.
    firmware GOP low-resolution and rotation quirks and closed-lid docks.
 4. Verify with OVMF, plain and Secure Boot: flasher console, DRM driver
    binding, and handoff to the native GPU driver. Repeat for an installed
-   image once a matching `pc-kernel` snap is published. The
-   core-base-desktop DRM wait unit holds GDM until the native driver is
-   ready when `i915` is no longer loaded from the initrd.
+   image once a matching `pc-kernel` snap is published. GDM must skip
+   the `efidrm`/`vesadrm` firmware framebuffer cards and wait for the
+   native driver when `i915` is no longer loaded from the initrd
+   (Launchpad bug 2193680).
 
 ## Progress (2026-12-21)
 
