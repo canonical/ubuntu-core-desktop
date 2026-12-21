@@ -450,6 +450,20 @@ jobs:
             exit 1
           fi
 
+          # Printing regression gate: same emulator rig as the GNOME boot
+          # gate, inside the still-running gate VM. The KDE image seeds
+          # the cups snap and connects its cups interfaces in build.sh's
+          # kde_gadget_connections, and the gate user has NOPASSWD sudo.
+          echo "==> print gate: emulated-printer regression (tools/print-test.sh)"
+          sshg 'cat > /tmp/print-test.sh' < tools/print-test.sh
+          print_gate_log="$RUNNER_TEMP/print-gate.log"
+          if ! sshg 'sudo -n bash /tmp/print-test.sh' </dev/null 2>&1 \
+              | tee "$print_gate_log"; then
+            echo "::error::print gate failed (see output above)" >&2
+            exit 1
+          fi
+          echo "==> print gate passed"
+
           echo "==> boot gate passed: autologin session running plasmashell"
           stop_qemu
           rm -rf gate-build

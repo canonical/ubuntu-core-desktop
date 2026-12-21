@@ -76,6 +76,9 @@ at most one or two of these.
   working on provider snaps or audio/storage features.
 - accessibility.md — the AT-SPI/orca/speech-dispatcher chain and its
   durable gotchas. Read when working on accessibility.
+- printing.md — the CUPS provider, interfaces, cups-pk-helper admin
+  path, Printers panel support and emulator rig. Read when working on
+  printing/CUPS.
 - session-brokers.md — the privileged helper brokers (FUSE mount
   broker, session environment broker). Read when working on portals,
   document mounts, or session environment propagation.
