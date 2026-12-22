@@ -126,6 +126,20 @@ kernel snap. A permanent release still needs the fixed Plymouth package
 in `pc-kernel`'s initrd (and the base snap rootfs package for
 consistency).
 
+## Upstream
+
+- Issue:
+  https://gitlab.freedesktop.org/plymouth/plymouth/-/issues/368
+- Merge request:
+  https://gitlab.freedesktop.org/plymouth/plymouth/-/merge_requests/536
+- Branch: `chris-bainbridge/plymouth` `fix/drm-probe-master-details-fallback`,
+  targeting `main`
+- Commits: `a87b6760` and `40364c7e`
+- Independent review: passed. Coverage caveat: the unit test covers the
+  display-fallback flag and reset, not the full
+  `plymouthd_handle_pixel_display_added()` retry path; that path was
+  also not hit in the QEMU boot with Fix 1 active.
+
 ## Verification
 
 Tested upstream Plymouth `origin/main` (`3d8a3934`, version 26.349.632)
