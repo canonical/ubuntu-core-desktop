@@ -154,3 +154,9 @@ booted in a disposable VM overlay. Semantic waysem actions only.
 - The Settings QA checklist oracle for Notifications, Run in Background
   and Autostart should use the permission store and the user autostart
   directory, not a dconf diff.
+
+## Status
+
+The freeze is fixed and verified. Keep this issue open only for the
+`gsettings` row decision (hide zero-slot rows or provide a slot); the
+other gaps are waysem coverage and QA-oracle notes.
