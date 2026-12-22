@@ -90,11 +90,12 @@ not granted; that needs a separate check. The row should probably be
 hidden or disabled when no slot exists, or a slot should be provided;
 that is a product/design decision, not part of the freeze fix.
 
-Permission rows also publish no checked/switch state through waysem.
-`AdwSwitchRow` is an activatable list row and the adapter publishes it
-as a leaf `list_item`, so its internal `GtkSwitch` is not in the tree.
-The switches are visible and work in the UI; this is a waysem coverage
-gap.
+At the time of the QA run, permission rows also published no
+checked/switch state through waysem. `AdwSwitchRow` is an activatable
+list row and the adapter published it as a leaf `list_item`, so its
+internal `GtkSwitch` was not in the tree. The switches are visible and
+work in the UI; this was a waysem coverage gap, fixed separately in
+waysem commit dc44124 (see below).
 
 ## Fix
 
@@ -148,7 +149,8 @@ booted in a disposable VM overlay. Semantic waysem actions only.
 
 - Zero-slot rows such as Calculator's `gsettings` row are hidden; see
   the zero-slot row fix below.
-- Permission-row switch state is not published by waysem (see above).
+- Permission-row switch state was not published by waysem; fixed in
+  waysem dc44124 (see below).
 - The polkit authentication dialog is not published by waysem; record
   it as `WAYSEM_GAP` and verify only that Settings stays responsive.
 - The Settings QA checklist oracle for Notifications, Run in Background
@@ -187,10 +189,28 @@ and booted a disposable VM overlay. Semantic waysem actions only:
 - `snap connections gnome-calculator` still lists
   `gnome-calculator:gsettings` with slot `-`.
 
+## Waysem switch state fix (2026-12-22)
+
+Waysem commit dc44124 publishes `AdwSwitchRow`'s boolean `active`
+property as `checked` on the leaf `list_item` row (the plain leaf row
+path now fills properties too). Verified on a rebuilt waysem image with
+the waysem snap sha256
+9530d60139b32594aa1d4016bd03e9e0b135d4e75aab657d846f23ce24065f03
+and `pc.img` sha256
+81a9a491ec41ca04a26802ac06d897922f532fc3c5f9bdf244c6f5475850f868:
+
+- Calculator Notifications row publishes `checked: "true"` before the
+  toggle, `"false"` after one invoke (permission store `no`), and
+  `"true"` after the second invoke (permission store `yes`).
+- Settings app Search and Notifications rows publish `checked: "true"`;
+  Autostart publishes `"false"`.
+- The waysem Settings QA checklist and adapter README now document the
+  checked state.
+
 ## Resolution
 
-Resolved locally on `desktop/26`: the freeze is fixed (437b787) and
-zero-slot permission rows are hidden (c1b2b27), both verified end to
-end on a rebuilt waysem image. The remaining notes are waysem coverage
-gaps (switch state publication, polkit shell dialog) and are tracked
-separately.
+Resolved locally on `desktop/26`: the freeze is fixed (437b787),
+zero-slot permission rows are hidden (c1b2b27), and waysem publishes
+AdwSwitchRow checked state (dc44124), all verified end to end on a
+rebuilt image. The polkit authentication dialog remains a waysem
+coverage gap (`WAYSEM_GAP`).
