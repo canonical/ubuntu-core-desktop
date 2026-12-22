@@ -151,8 +151,10 @@ booted in a disposable VM overlay. Semantic waysem actions only.
   the zero-slot row fix below.
 - Permission-row switch state was not published by waysem; fixed in
   waysem dc44124 (see below).
-- The polkit authentication dialog is not published by waysem; record
-  it as `WAYSEM_GAP` and verify only that Settings stays responsive.
+- The polkit authentication dialog is now published as a Shell `dialog`
+  node (waysem bc21deb); its password entry remains withheld, so record
+  entering the password as `WAYSEM_GAP` and verify Cancel plus Settings
+  responsiveness.
 - The Settings QA checklist oracle for Notifications, Run in Background
   and Autostart should use the permission store and the user autostart
   directory, not a dconf diff.
@@ -212,5 +214,6 @@ and `pc.img` sha256
 Resolved locally on `desktop/26`: the freeze is fixed (437b787),
 zero-slot permission rows are hidden (c1b2b27), and waysem publishes
 AdwSwitchRow checked state (dc44124), all verified end to end on a
-rebuilt image. The polkit authentication dialog remains a waysem
-coverage gap (`WAYSEM_GAP`).
+rebuilt image. The polkit authentication dialog is published (Cancel
+verified); entering its password remains a waysem coverage gap
+(`WAYSEM_GAP`).

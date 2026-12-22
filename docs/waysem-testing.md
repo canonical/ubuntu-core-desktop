@@ -293,10 +293,12 @@ $SSH "runuser -u test -- env -u WAYSEM_E2E_BUS_ROLES $GUEST_ENV \
 
 `GDK_DEBUG=no-portals` is test-only legacy opt-in for suites that assert on
 an in-process chooser (`test_t25_file_dialog`, the T4.1 script, the T6.4f16
-demo cycle); do not use it for Settings QA or new tests. GNOME Shell chrome
-dialogs (polkit authentication, DisplayChangeDialog) remain outside the
-publisher model and are recorded as `WAYSEM_GAP` unless a newer waysem
-covers them.
+demo cycle); do not use it for Settings QA or new tests. GNOME Shell modal
+dialogs are published as Shell `dialog` nodes when allowlisted
+(DisplayChangeDialog, polkit AuthenticationDialog and portal AccessDialog);
+password entries are withheld, so entering the polkit password remains a
+`WAYSEM_GAP`, and other Shell chrome dialogs remain outside the publisher
+model.
 
 The Settings QA checklist is an agent-driven manual checklist, not a pytest
 file: read and execute `/var/tmp/waysem/repo/tests/settings_qa/CHECKLIST.md`
