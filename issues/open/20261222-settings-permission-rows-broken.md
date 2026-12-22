@@ -46,3 +46,14 @@ observable effect, and network rows hang Settings.
 
 Checklist items: `APPS-3` and `APPS-4` in the waysem repository
 `tests/settings_qa/CHECKLIST.md`.
+
+## Portal-path recheck (2026-12-22)
+
+Re-tested with portals enabled (no `GDK_DEBUG=no-portals`) on a fresh
+image. The issue still reproduces: Calculator opens from Settings, the
+Notifications, Run in Background, Autostart and gsettings rows produce
+no observable dconf/state change, and the network-status row times out
+at 5 s and leaves Settings unresponsive to the next sidebar action.
+Settings app Search/Notifications rows change dconf and restore;
+Autostart has no observable oracle. No evidence points to the portal
+path; keep open.

@@ -69,3 +69,17 @@ backend service is missing.
 
 Checklist item: `PRIV-4` in the waysem repository
 `tests/settings_qa/CHECKLIST.md`.
+
+## Portal-path recheck (2026-12-22)
+
+Re-tested with portals enabled on a fresh image (with the Telemetry
+panel restored by `20261222-settings-telemetry-panel-hidden.md`). The
+error-report selector still changes only its label (`Never` to
+`Automatic`), the two system-report switches still produce no dconf
+change, and Settings still logs:
+
+    Failed to toggle crash reporting: ... The name
+    com.ubuntu.WhoopsiePreferences was not provided by any .service files
+
+The portal path does not change the finding; the gap remains the
+missing crash-reporting system and backend.

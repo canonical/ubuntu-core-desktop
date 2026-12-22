@@ -108,3 +108,10 @@ fresh overlay, and ran the OA-1 flow through waysem:
 Fixed locally on `desktop/26` in `core-base-desktop` (678be3c) and
 `ubuntu-desktop-session-snap` (757f565), and verified end to end on a
 rebuilt image as above.
+
+## Portal-path re-verification (2026-12-22)
+
+Re-verified with portals enabled on a fresh image: the Online Accounts
+panel has no offline banner, all seven provider rows are present, and
+`goa-daemon` and `goa-identity-service` are running. The fix holds on
+the default portal path.

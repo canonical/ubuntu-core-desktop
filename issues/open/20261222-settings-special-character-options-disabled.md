@@ -44,3 +44,12 @@ Related locale/language work is tracked in
 `20261108-locale-language-implementation.md`, which explicitly leaves input
 methods and keyboard layouts out of scope. This issue is specifically about
 the disabled Special Character Entry options.
+
+## Portal-path recheck (2026-12-22)
+
+Re-tested with portals enabled (no `GDK_DEBUG=no-portals`) on a fresh
+image. The issue still reproduces: every non-default option in
+Alternate Characters Key and Compose Key is published disabled;
+invoking Left Alt or Left Super returns `disabled`, the row labels stay
+Default/Disabled, and `org.gnome.desktop.input-sources xkb-options`
+remains empty. No evidence points to the portal path; keep open.

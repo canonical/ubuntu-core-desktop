@@ -106,3 +106,11 @@ booted a fresh overlay, and verified end to end:
 Fixed locally on `desktop/26` in `ubuntu-desktop-session-snap` (8a89d42)
 and the `ubuntu-core-desktop` gadget connections, and verified end to
 end on a rebuilt image as above.
+
+## Portal-path re-verification (2026-12-22)
+
+Re-verified with portals enabled on a fresh image: after creating a
+fixture in `~/.local/share/Trash/files` (with its `.trashinfo`) and
+confirming Settings > Privacy & Security > File History & Trash >
+Empty Trash, both files were removed. The fix holds on the default
+portal path.
