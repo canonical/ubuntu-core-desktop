@@ -571,6 +571,31 @@ be gated by a content-stamp so a manually-fixed common dir (e.g. the
 mime DB above) survives reboots until the content snap itself changes
 — check for that gate before assuming a live fix won't stick.
 
+## Settings Empty Trash / GVfs trash chain
+
+Settings' Empty Trash calls `org.gnome.SettingsDaemon.Housekeeping.EmptyTrash`,
+which deletes `trash:` through `gvfsd` and its spawned `gvfsd-trash` backend.
+Two confinement traps made that a silent no-op on Core Desktop:
+
+- The thin base lacks the compiled-in `/usr/share/gvfs/mounts` table and
+  `/usr/libexec/gvfsd-trash`. Without the mount table gvfsd registers no
+  mount types and every `trash:///` operation fails with "The specified
+  location is not supported" (visible in gnome-shell's Trash monitor);
+  gsd-housekeeping ignores the query error, so the Settings dialog just
+  closes. The session snap binds both paths from the content snap.
+- The session snap's private `XDG_DATA_HOME` splits Trash in two.
+  `gvfsd-trash` and xdg-desktop-portal's Trash portal both use
+  `g_get_user_data_dir()/Trash`, while `g_file_trash()` in snap apps is
+  routed through that portal. Both apps set
+  `XDG_DATA_HOME=$SNAP_REAL_HOME/.local/share` and get personal-files
+  write grants (`dot-local-share-trash`, plus
+  `dot-local-share-applications` and `dot-local-share-xdg-desktop-portal`
+  for the portal's other data paths), connected gadget-side in `build.sh`.
+  Fixing only gvfsd leaves Files' trash in a snap-private Trash. Note
+  gvfsd-trash's `dir_exists()` uses `lstat()` and rejects a symlink at
+  `Trash`, so a symlink to the real Trash does not work; the real data
+  dir must be selected via `XDG_DATA_HOME`.
+
 ## First-boot wizard (GNOME `ubuntu-desktop-init`) launch chain
 
 How the wizard is supposed to start, and the gates needed wiring (all

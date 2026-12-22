@@ -797,6 +797,10 @@ connections.extend([
     (f"{session}:dot-local-share-keyrings", "snapd:personal-files"),
     (f"{session}:dot-local-share-nautilus", "snapd:personal-files"),
     (f"{session}:dot-local-share-gvfs-metadata", "snapd:personal-files"),
+    (f"{session}:dot-local-share-trash", "snapd:personal-files"),
+    (f"{session}:dot-local-share-applications", "snapd:personal-files"),
+    (f"{session}:dot-local-share-xdg-desktop-portal",
+     "snapd:personal-files"),
     (f"{session}:shell-session-locale-files", "snapd:personal-files"),
     (f"{session}:shell-startup-files", "snapd:personal-files"),
     # IBus session integration: the confined daemon's flat address file and
