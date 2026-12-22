@@ -1,3 +1,10 @@
+---
+upstream:
+  - https://gitlab.freedesktop.org/plymouth/plymouth/-/issues/368
+  - https://gitlab.freedesktop.org/plymouth/plymouth/-/merge_requests/536
+waiting_since: 2026-12-22
+---
+
 # Plymouth reload fails with "Could not initialize heads"
 
 ## Impact / Priority
