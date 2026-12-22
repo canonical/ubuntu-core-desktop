@@ -329,6 +329,28 @@ those as the oracle. The error-report combo still needs the absent
 `com.ubuntu.WhoopsiePreferences` backend, so a label change without that
 service is a failure, not a dconf check.
 
+### Snap permission rows
+
+In Settings > Apps, the Notifications and Run in Background rows write
+to the xdg-permission-store, not dconf. Read them on the session bus:
+
+```sh
+dbus-send --session --print-reply \
+  --dest=org.freedesktop.impl.portal.PermissionStore \
+  /org/freedesktop/impl/portal/PermissionStore \
+  org.freedesktop.impl.portal.PermissionStore.Lookup \
+  string:notifications string:notification
+```
+
+Use the `background` table for Run in Background. The Autostart row
+creates or removes a .desktop file or symlink in the app's user
+autostart directory. Snap interface rows (for example `network`) ask
+snapd to change the connection, which requires polkit authorization;
+the authentication dialog is GNOME Shell chrome and is not published by
+waysem, so record it as `WAYSEM_GAP`. The Settings window must stay
+responsive while that dialog is open; verify with a second semantic
+action such as Back rather than waiting for the action deadline.
+
 ### GTK4 desktop-snaps comparison (Core side)
 
 Install/connect/preflight the 15 local snaps as root, then run the workflows

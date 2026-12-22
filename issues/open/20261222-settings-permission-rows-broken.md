@@ -56,4 +56,99 @@ no observable dconf/state change, and the network-status row times out
 at 5 s and leaves Settings unresponsive to the next sidebar action.
 Settings app Search/Notifications rows change dconf and restore;
 Autostart has no observable oracle. No evidence points to the portal
-path; keep open.
+path; the root cause is below.
+
+## Root cause
+
+Two independent causes, not one.
+
+1. Notifications, Run in Background and Autostart already work. Their
+   state is not stored in dconf: Notifications and Run in Background are
+   entries in the xdg-permission-store (`notifications`/`notification`
+   and `background`/`background`), and Autostart is a .desktop file or
+   symlink in the user autostart directory. The QA run used a dconf diff
+   as its only oracle, so it saw no change. Rechecked on a fresh waysem
+   image: invoking the Calculator rows writes
+   `snap.gnome-calculator` = `no` then `yes` in the permission store and
+   creates/removes the autostart symlink. No product bug.
+
+2. The network and network-status rows do freeze Settings. snapd
+   requires polkit authorization
+   (`io.snapcraft.snapd.manage-interfaces`) for a snap interface change
+   and does not answer the HTTP request until the GNOME Shell
+   authentication dialog is answered. `cc-snap-row.c` used the
+   synchronous libsoup API on the GTK main thread, so the main loop was
+   blocked for as long as the dialog was open, and for libsoup's 60 s
+   timeout when the dialog was dismissed. The 5 s waysem action timeout
+   was a symptom, not the cause.
+
+The `gsettings` row is a separate UI gap: the snap's `gsettings` plug
+has no slot (the session snap exposes dconf through its own `dbus-dconf`
+slot), so the row is an empty combo with nothing to change. It should
+probably be hidden or disabled when no slot exists; that is a UI design
+decision, not part of the freeze fix.
+
+Permission rows also publish no checked/switch state through waysem.
+`AdwSwitchRow` is an activatable list row and the adapter publishes it
+as a leaf `list_item`, so its internal `GtkSwitch` is not in the tree.
+The switches are visible and work in the UI; this is a waysem coverage
+gap.
+
+## Fix
+
+`gnome-desktop-runtime` commit 437b787 adds
+`patches/gnome-control-center-snap-permissions-async.patch`. It moves
+the snapd interface request and its change polling to a `GTask` worker
+thread and updates the row from the task callback, so the GTK main loop
+stays responsive while polkit authorization is pending. The row's
+controls remain disabled until the change completes or fails. The patch
+also fixes the connected-slot reference ownership: the old code unref'd
+a slot borrowed from the slots array when a change completed.
+
+## Verification
+
+Fresh waysem image built from the worktree (`pc.img` sha256
+5f3703e33b1e67e4c8cb6845ca55f72e3e08203ecf0a1ec1c702915801dee161,
+`gnome-desktop-runtime.snap` sha256
+0ff4746081b21e9461cae098c594349ff918269853b36fad0a100c059c4cd8aa),
+booted in a disposable VM overlay. Semantic waysem actions only.
+
+- Calculator Notifications: invoke -> permission store
+  `snap.gnome-calculator` = `no`; invoke again -> `yes`; entry deleted
+  afterwards.
+- Calculator Run in Background: same, in the `background` table.
+- Calculator Autostart: invoke -> user autostart symlink
+  `gnome-calculator_gnome-calculator.desktop`; invoke again -> removed.
+- Settings (the app) Search: dconf `search-providers disabled` gains
+  `org.gnome.Settings.desktop`, then restores to an empty list.
+- Settings Notifications: dconf
+  `notifications/application/org-gnome-settings enable` false, then
+  true.
+- Settings Autostart: user autostart symlink created and removed.
+- Network row: invoke returns in about 0.1 s; the polkit
+  authentication dialog opens; the Settings main thread stays in its
+  main loop (ppoll), and a Back action succeeds in about 0.4 s while
+  authorization is still pending. The network connection is unchanged
+  when the row is left. The unpatched image instead blocked Settings
+  for 60 s and logged `Failed to disconnect plug: Socket I/O timed
+  out`.
+- Network change path: with a temporary test-only polkit allow rule for
+  the disposable user, the network row disconnected and reconnected
+  the interface and the network-status row disconnected it, with no
+  errors in the Settings log. The rule was removed after the test. The
+  real authentication dialog remains a `WAYSEM_GAP` because it is GNOME
+  Shell chrome.
+- Cancel path: killing the polkit agent helper produced `Failed to
+  change snap interface: Socket I/O timed out` in the Settings log;
+  Settings stayed responsive and Back worked.
+
+## Remaining gaps
+
+- The `gsettings` row has no slot and cannot be changed. Decide whether
+  to hide zero-slot rows or provide a slot.
+- Permission-row switch state is not published by waysem (see above).
+- The polkit authentication dialog is not published by waysem; record
+  it as `WAYSEM_GAP` and verify only that Settings stays responsive.
+- The Settings QA checklist oracle for Notifications, Run in Background
+  and Autostart should use the permission store and the user autostart
+  directory, not a dconf diff.
