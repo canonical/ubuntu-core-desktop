@@ -24,8 +24,8 @@ On the 3368820 Core Desktop Settings QA run (`APPS-3`, `APPS-4`):
 - Settings detail: Search and Notifications permission rows changed dconf
   and restored; the Autostart row produced no observable dconf/GSettings
   diff or oracle.
-- Permission rows publish no checked/switch state, so the UI does not show
-  their current value.
+- Permission rows publish no checked/switch state through waysem, so the
+  test tree does not show their current value (the UI switches do).
 
 ## Reproduction
 
