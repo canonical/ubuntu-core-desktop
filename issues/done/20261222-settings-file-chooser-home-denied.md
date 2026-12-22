@@ -57,3 +57,17 @@ The session snap's `gnome-control-center` app currently has no `home` plug;
 its VPN file chooser comment says the normal chooser is the document
 portal's. Confirm whether the fix belongs in the session snap plugs, the
 portal/chooser path, or the test launcher override.
+
+## Resolution
+
+Retracted: not a Core Desktop bug. The failure was observed only under
+the waysem test launcher's test-only `GDK_DEBUG=no-portals` override,
+which forces GTK's in-process file chooser inside the confined Settings
+snap. The Settings snap intentionally has no `home` access; confined
+applications are expected to use the xdg-desktop-portal file chooser,
+which runs outside the application's sandbox and grants access through
+the document portal.
+
+The waysem gap is being fixed by making the portal path the default and
+adding portal chooser coverage (`APP-4`, `SEARCH-4` rechecked through the
+portal path).
