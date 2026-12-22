@@ -310,6 +310,17 @@ $SSH 'runuser -u test -- env XDG_RUNTIME_DIR=/run/user/1000 \
   snap run --shell ubuntu-desktop-session -c "gsettings get org.gnome.desktop.interface color-scheme"'
 ```
 
+The Special Character Entry subpages (Settings > Keyboard) gate their
+option list behind an enable switch. The switch row is the first row on
+the subpage: "Layout Default" for Alternate Characters Key (on by
+default; turn it off to choose a key) and "Compose Key" for Compose Key
+(off by default; turn it on). Until the switch row is invoked, every
+option is published `enabled=false` and invoking it is refused — that is
+GNOME 50's intended state, not a product failure. Toggle the switch
+first, select the option, verify `org.gnome.desktop.input-sources
+xkb-options` and the parent row label, then toggle the switch back to
+restore.
+
 ### GTK4 desktop-snaps comparison (Core side)
 
 Install/connect/preflight the 15 local snaps as root, then run the workflows
