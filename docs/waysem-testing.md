@@ -36,11 +36,20 @@ You need a waysem checkout and the instrumented snapd snap from the
 git clone https://github.com/chris-bainbridge/waysem ../waysem
 
 # The snapd fork branch must exist in the local-sources checkout and be
-# based on current desktop/26. If it is not present, fetch it from the
-# waysem snapd fork (replace <fork-url>):
+# based on current desktop/26. Clone the component if local-sources does
+# not have it yet, then fetch the waysem branch from the snapd fork
+# (replace <fork-url> with the waysem snapd fork remote):
+if [[ ! -d local-sources/ubuntu-core-desktop-snapd ]]; then
+  git clone --branch desktop/26 \
+    https://github.com/canonical/ubuntu-core-desktop-snapd \
+    local-sources/ubuntu-core-desktop-snapd
+fi
 git -C local-sources/ubuntu-core-desktop-snapd branch --list waysem-instrumentation
 # git -C local-sources/ubuntu-core-desktop-snapd fetch <fork-url> \
 #   waysem-instrumentation:waysem-instrumentation
+# If the helper reports the branch is not based on desktop/26:
+# git -C local-sources/ubuntu-core-desktop-snapd switch waysem-instrumentation
+# git -C local-sources/ubuntu-core-desktop-snapd rebase desktop/26
 
 ./tools/waysem-build-inputs.sh
 ```
@@ -124,7 +133,7 @@ git rev-parse HEAD
 Choose a free MAC; never copy the example blindly on a shared host:
 
 ```bash
-ps -eo args= | awk '$1 ~ /^qemu-system/ {
+ps -eo args= | awk '$1 ~ /(^|\/)qemu-system/ {
   for (i = 1; i <= NF; i++) if ($i ~ /^mac=/) {
     sub(/^mac=/, "", $i); sub(/,.*/, "", $i); print $i
   }
@@ -138,13 +147,19 @@ rm -f build-waysem/pc.img.overlay.qcow2   # start from a fresh overlay
 ```
 
 `--image` is required because the build directory is not `build`. Add
-`--vnc` if a graphical console is needed. Resolve the guest IP and wait for
-the session:
+`--vnc` if a graphical console is needed. Resolve the guest IP (retrying
+until the neighbour entry appears) and wait for the session:
 
 ```bash
-GUEST_IP=$(ip neigh show dev qemubr0 |
-  awk -v mac="$(tr 'A-F' 'a-f' <<<"$MAC")" \
-    'tolower($0) ~ mac { print $1 }' | tail -n1)
+GUEST_IP=""
+for i in $(seq 1 120); do
+  GUEST_IP=$(ip neigh show dev qemubr0 |
+    awk -v mac="$(tr 'A-F' 'a-f' <<<"$MAC")" \
+      'tolower($0) ~ mac { print $1 }' | tail -n1)
+  [[ -n $GUEST_IP ]] && break
+  sleep 2
+done
+[[ -n $GUEST_IP ]] || { echo "guest IP not found for $MAC" >&2; exit 1; }
 echo "$GUEST_IP"
 
 SSH="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@$GUEST_IP"
@@ -158,11 +173,14 @@ done
 
 ## 4. Build the pytest bundle, upload, and prepare the guest
 
-The Core image has no system `python3` or pytest. Build a pure-Python pytest
-bundle on the host and upload it with a clean export of the committed waysem
-tree, outside `/home/test`:
+The Core image has no system `python3` or pytest. The host needs a working
+`python3 -m pytest` (install pytest first if needed, for example with
+`python3 -m pip install --user pytest` or the distribution `python3-pytest`
+package). Build a pure-Python pytest bundle on the host and upload it with a
+clean export of the committed waysem tree, outside `/home/test`:
 
 ```bash
+python3 -m pytest --version
 PYLIB=/var/tmp/opencode/waysem/pylib
 rm -rf "$PYLIB" && mkdir -p "$PYLIB"
 base=$(python3 -c 'import os, pytest; print(os.path.dirname(os.path.dirname(pytest.__file__)))')
@@ -192,8 +210,9 @@ $SSH 'install -d -m 0755 -o root -g root /var/lib/snapd/void'
 ```
 
 For the GTK4 comparison suite, export the branch worktree and the 15 local
-snaps separately (replace `DESKTOP_SNAPS` with the desktop-snaps build
-directory containing the 15 snap files listed in `profiles.json`):
+snaps separately. The snaps are the `desktop-snaps` repository build outputs
+in its `snaps/` directory (built with `./snap-repo build` there); replace
+`DESKTOP_SNAPS` with that directory:
 
 ```bash
 GTK4=/var/tmp/gtk4-snaps-compare
@@ -202,8 +221,8 @@ git -C ../waysem-gtk4 archive --format=tar HEAD | $SSH \
 tar -C "$PYLIB" -cf - . | $SSH \
   "rm -rf $GTK4/pylib && mkdir -p $GTK4/pylib && tar -x -C $GTK4/pylib -f -"
 DESKTOP_SNAPS=/path/to/desktop-snaps/snaps
-tar -C "$DESKTOP_SNAPS" -cf - \
-  $(cd "$GTK4/repo" && python3 -c 'import json; p=json.load(open("tests/gtk4_snaps_compare/profiles.json")); print(" ".join(c["snap_file"] for a in p["apps"].values() for c in a["core"]["candidates"]))') |
+SNAP_FILES=$(cd ../waysem-gtk4 && python3 -c 'import json; p=json.load(open("tests/gtk4_snaps_compare/profiles.json")); print(" ".join(c["snap_file"] for a in p["apps"].values() for c in a["core"]["candidates"]))')
+tar -C "$DESKTOP_SNAPS" -cf - $SNAP_FILES |
   $SSH "rm -rf $GTK4/snaps && mkdir -p $GTK4/snaps && tar -x -C $GTK4/snaps -f -"
 $SSH "mkdir -p $GTK4/evidence && chown -R test:test $GTK4"
 ```
@@ -298,17 +317,21 @@ $SSH "runuser -u test -- env -u WAYSEM_E2E_BUS_ROLES \
   WAYSEM_GTK4_SNAPS_EVIDENCE=$GTK4/evidence/core \
   WAYSEM_APP_START_TIMEOUT=60 \
   PYTHONPATH=$GTK4/pylib:$GTK4/repo/python \
-  /snap/core24/current/usr/bin/python3 -m pytest tests/gtk4_snaps_compare \
-    --ignore=tests/gtk4_snaps_compare/test_support.py \
-    -q -rs -p no:cacheprovider --basetemp=/home/test/waysem-gtk4-snaps-tmp"
+  bash -lc 'cd /var/tmp/gtk4-snaps-compare/repo &&
+    /snap/core24/current/usr/bin/python3 -m pytest tests/gtk4_snaps_compare \
+      --ignore=tests/gtk4_snaps_compare/test_support.py \
+      -q -rs -p no:cacheprovider --basetemp=/home/test/waysem-gtk4-snaps-tmp'"
 ```
 
-Run the pytest command from `$GTK4/repo` (for example via
-`bash -lc 'cd /var/tmp/gtk4-snaps-compare/repo && ...'`); the host
-comparison with classic uses `compare_gtk4.py` as documented in
-`docs/gtk4-snaps-comparison.md`.
+The classic side and host comparison use
+`../waysem-gtk4/docs/gtk4-snaps-comparison.md` and `compare_gtk4.py`; the
+Core run above writes `core.jsonl` and the preflight inventory JSONs needed
+for that comparison.
 
 ## 6. Collect evidence and tear down
+
+Restore any settings changed during Settings QA and delete disposable
+fixtures before shutting down. Then collect evidence and tear down:
 
 ```bash
 EVID=/var/tmp/opencode/waysem/waysem-run-$(date -u +%Y%m%d-%H%M%S)
@@ -318,17 +341,25 @@ scp -r -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
 scp -r -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
   root@"$GUEST_IP":/var/tmp/gtk4-snaps-compare/evidence/. "$EVID"/gtk4/ 2>/dev/null || true
 $SSH 'journalctl -b --no-pager' > "$EVID/journal.log"
+{
+  cat snaps/.build-state/waysem-inputs.txt
+  sha256sum snaps/waysem.snap snaps/waysem-snapd.snap build-waysem/pc.img
+  git rev-parse HEAD
+} > "$EVID/provenance.txt"
 (cd "$EVID" && find . -type f ! -name SHA256SUMS -print0 |
   LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)
 
+$SSH 'rm -rf /home/test/waysem-tmp /home/test/waysem-gtk4-snaps-tmp' || true
 $SSH 'poweroff' || true
-# Wait for QEMU to exit, then remove the disposable overlay:
+while pgrep -f '[q]emu-system.*build-waysem/pc.img.overlay.qcow2' >/dev/null; do
+  sleep 2
+done
 rm -f build-waysem/pc.img.overlay.qcow2
 ```
 
 Alternatively, the waysem repository's `core-desktop/lib.sh` provides
 `core_boot`/`core_stop_vm` helpers that handle the disposable overlay and
-MAC reservation.
+MAC reservation (see `../waysem/docs/core-desktop.md`).
 
 ## 7. Report a bug with a waysem reproduction
 

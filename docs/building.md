@@ -396,8 +396,8 @@ snapcraft makes (the per-tool `setup apt`, `setup snap` and `setup go`
 variants do the same for direct apt/snapd/Go use). Run a command without
 the pipe first to see what it changes; the setup commands produce
 host-specific configuration and can modify package or client settings,
-so review their output before applying. `pkgproxyctl stats` shows what
-the cache holds and how much downloading it saved.
+so review their output before applying. `pkgproxy.pkgproxyctl stats` shows
+what the cache holds and how much downloading it saved.
 
 ### Sign a Custom Model
 
