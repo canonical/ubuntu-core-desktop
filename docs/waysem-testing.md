@@ -273,6 +273,31 @@ $SSH "runuser -u test -- env -u WAYSEM_E2E_BUS_ROLES $GUEST_ENV \
       --basetemp=/home/test/waysem-tmp/settings'"
 ```
 
+### Portal chooser tests (default path)
+
+Portals are the default test path: `waysem-snap-launch` and the pytest
+plugin do not set `GDK_DEBUG=no-portals`. A confined app's file/folder
+chooser is the real xdg-desktop-portal/Nautilus window, published as a
+second waysem publisher (`nautilus`, `app_snap=ubuntu-desktop-session`)
+in the merged tree. Run the repeatable portal suite (Settings Add
+Picture/Add Location, Text Editor open/save/cancel, and document-portal
+FUSE file/directory grants):
+
+```bash
+$SSH "runuser -u test -- env -u WAYSEM_E2E_BUS_ROLES $GUEST_ENV \
+  WAYSEM_E2E_HOME=/home/test \
+  bash -lc 'cd /var/tmp/waysem/repo &&
+    /snap/core24/current/usr/bin/python3 -m pytest tests/portal \
+      -q -rs -p no:cacheprovider --basetemp=/home/test/waysem-tmp/portal'"
+```
+
+`GDK_DEBUG=no-portals` is test-only legacy opt-in for suites that assert on
+an in-process chooser (`test_t25_file_dialog`, the T4.1 script, the T6.4f16
+demo cycle); do not use it for Settings QA or new tests. GNOME Shell chrome
+dialogs (polkit authentication, DisplayChangeDialog) remain outside the
+publisher model and are recorded as `WAYSEM_GAP` unless a newer waysem
+covers them.
+
 The Settings QA checklist is an agent-driven manual checklist, not a pytest
 file: read and execute `/var/tmp/waysem/repo/tests/settings_qa/CHECKLIST.md`
 (see its `README.md` for driving Settings through waysem and recording
