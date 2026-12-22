@@ -321,6 +321,14 @@ first, select the option, verify `org.gnome.desktop.input-sources
 xkb-options` and the parent row label, then toggle the switch back to
 restore.
 
+The Telemetry page's system-report switches are not dconf controls:
+libinsights writes per-user consent files under
+`$SNAP_USER_COMMON/.config/ubuntu-insights/`
+(`linux-consent.toml`, `ubuntu_release_upgrader-consent.toml`). Read
+those as the oracle. The error-report combo still needs the absent
+`com.ubuntu.WhoopsiePreferences` backend, so a label change without that
+service is a failure, not a dconf check.
+
 ### GTK4 desktop-snaps comparison (Core side)
 
 Install/connect/preflight the 15 local snaps as root, then run the workflows

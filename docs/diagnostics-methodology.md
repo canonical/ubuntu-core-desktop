@@ -541,6 +541,33 @@ ENOENT under /proc/<pid>/root/ while the file exists under
 /snap/<provider>/current/... shows the library is looking outside
 the namespace (see gdm-graphical-session.md's layout-bind section).
 
+## Core dumps on Core: snapd's switch, not a base default
+
+The base ships systemd-coredump and the kernel pipes `core_pattern` to
+it, but snapd's generated
+`/etc/systemd/coredump.conf.d/ubuntu-core.conf` disables storage by
+default (`Storage=none`, `ProcessSizeMax=0`). Enable it with:
+
+    snap set system system.coredump.enable=true
+    snap set system system.coredump.maxuse=4G
+
+The doubled `system.` is required: `snap set system` already prefixes
+`core.`, and `snap set system coredump.enable=true` is rejected as an
+unsupported option. snapd then writes `Storage=external` and `MaxUse`;
+it does NOT set `ProcessSizeMax`, so systemd's 32G default applies. Add
+a `zz-` drop-in for a per-core cap (`ProcessSizeMax=2G`,
+`ExternalSizeMax=2G`, `KeepFree=1G`) when enabling this for real. A
+confined process crash then produces a core in
+`/var/lib/systemd/coredump` and a `systemd-coredump` journal entry;
+`coredumpctl list`/`info` shows it.
+
+The journal entry is not a safe report payload: it includes
+`COREDUMP_ENVIRON`, `COREDUMP_OPEN_FDS`, `COREDUMP_HOSTNAME`,
+`COREDUMP_CWD` and `COREDUMP_CMDLINE` in addition to the useful
+`COREDUMP_EXE`, `COREDUMP_SIGNAL`, `COREDUMP_CGROUP` and
+`COREDUMP_USER_UNIT` fields. Copy an explicit allowlist, never the whole
+entry.
+
 ## Misc VM/device recipes
 
 - Dynamic-uid session accounts (gdm-greeter, gnome-initial-setup)
