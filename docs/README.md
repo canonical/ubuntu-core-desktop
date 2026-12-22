@@ -55,6 +55,10 @@ at most one or two of these.
   rule (check existing issues before assuming a bug is new). Read
   before creating, investigating, or moving any issue file;
   issues/README.md is the short version.
+- waysem-testing.md — build a waysem-instrumented test image
+  (`build.sh --waysem`), boot it in a disposable VM, and run the
+  semantic stock-app, GTK4 desktop-snaps and Settings QA suites.
+  Read when testing desktop UI with waysem or reproducing a UI bug.
 - build-tools.md — the image build and component-snap build
   machinery (build tiers, VM run/test tooling and networking, image
   sizing, fakeroot, snapcraft caching, CI housekeeping). Read when

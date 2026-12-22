@@ -187,6 +187,31 @@ Optional:
   --autologin                 Bake in display-manager autologin for
                               --user (which becomes required). Without
                               this, the login prompt is used.
+  --waysem                    Build a waysem-instrumented TEST image (see
+                              docs/waysem-testing.md): adds
+                              experimental.waysem-instrumentation=true to
+                              the gadget's system defaults so the switch in
+                              the waysem snapd fork is on from first boot,
+                              and includes the waysem snap. Requires the
+                              instrumented snapd snap and the waysem snap
+                              (defaults: snaps/waysem-snapd.snap and
+                              snaps/waysem.snap; build them with
+                              tools/waysem-build-inputs.sh). Test-only and
+                              off by default.
+  --waysem-snap <path>        The waysem snap to include (default:
+                              snaps/waysem.snap, else the newest
+                              waysem_*.snap under ../waysem/snap/build).
+                              Requires --waysem.
+  --waysem-snapd-snap <path>  The instrumented snapd snap (default:
+                              snaps/waysem-snapd.snap, else --snapd-snap if
+                              it carries the waysem switch). Requires
+                              --waysem and cannot be combined with
+                              --snapd-snap.
+  --waysem-app <name>         Snap name (repeatable) whose declared
+                              desktop/wayland/x11 plugs are connected to
+                              the session snap at seeding. Requires --waysem;
+                              pass the snap with --snap. See
+                              docs/waysem-testing.md.
   --kde-session-snap <path>   KDE session snap supplying SDDM and its
                               greeter runtime (default:
                               <snaps-dir>/plasma-desktop-session.snap).
@@ -874,6 +899,99 @@ for plug, slot in connections:
         new_lines.extend([f"  - plug: {plug}\n", f"    slot: {slot}\n"])
 
 lines[header + 1:header + 1] = new_lines
+with open(path, "w", encoding="utf-8") as f:
+    f.writelines(lines)
+PYEOF
+}
+
+# Plugs declared by a squashfs snap, one per line: both the top-level
+# mapping and the per-app lists (most store GTK4 apps declare wayland/x11
+# only under apps.<app>.plugs).
+snap_plugs() {
+    unsquashfs -cat "$1" meta/snap.yaml 2>/dev/null |
+        awk '/^[ ]*plugs:[ ]*$/ {pind = index($0, "plugs") - 1; f = 1; next}
+             f {
+                 if ($0 ~ /^[ ]*$/) next
+                 ind = index($0, substr($0, match($0, /[^ ]/), 1)) - 1
+                 if ($0 ~ /^[ ]*- /) {
+                     n = $0; sub(/^[ ]*- /, "", n); sub(/:.*/, "", n); print n
+                 } else if (ind == pind + 2 && $0 ~ /^[ ]*[A-Za-z0-9_.-]+:/) {
+                     n = $1; sub(/:.*/, "", n); print n
+                 }
+                 if (ind <= pind && $0 !~ /^[ ]*- /) f = 0
+             }' | sort -u
+}
+
+# Patch the extracted gadget.yaml for a waysem test image (--waysem):
+# turn on experimental.waysem-instrumentation in the gadget's system
+# defaults (committed during seeding, before app profiles are generated)
+# and connect each --waysem-app snap's declared desktop/wayland/x11 plugs
+# to the session snap. Both are test-only and only present when --waysem
+# is passed.
+waysem_instrument_gadget() {
+    local gadget_yaml="$1"
+    local session="$2"
+    shift 2
+    local pairs=("$@")
+    python3 - "${gadget_yaml}" "${session}" ${pairs[@]+"${pairs[@]}"} <<'PYEOF'
+import sys
+
+path, session = sys.argv[1], sys.argv[2]
+pairs = sys.argv[3:]  # "<app>:<plug>"
+with open(path, "r", encoding="utf-8") as f:
+    lines = f.readlines()
+
+# 1. experimental.waysem-instrumentation: true in defaults: system:
+option = "experimental.waysem-instrumentation"
+for i, line in enumerate(lines):
+    if line.strip().startswith(option + ":"):
+        lines[i] = f"    {option}: true\n"
+        break
+else:
+    strings = [line.strip() for line in lines]
+    try:
+        defaults = strings.index("defaults:")
+        system = strings.index("system:", defaults + 1)
+    except ValueError:
+        sys.exit(f"{path}: no 'defaults:'/'  system:' section to add {option} to")
+    lines.insert(system + 1, f"    {option}: true\n")
+
+# 2. connections: <app>:<plug> -> <session>:<plug>
+connections = []
+for pair in pairs:
+    app, plug = pair.split(":", 1)
+    connections.append((pair, f"{session}:{plug}"))
+
+strings = [line.strip() for line in lines]
+if "connections:" not in strings:
+    if lines and lines[-1].strip():
+        lines.append("\n")
+    lines.append("\nconnections:\n")
+    strings = [line.strip() for line in lines]
+header = strings.index("connections:")
+end = next((i for i in range(header + 1, len(lines))
+            if lines[i].strip() and not lines[i][0].isspace()), len(lines))
+block = lines[header + 1:end]
+
+
+def has_connection(plug, slot):
+    for i, line in enumerate(block):
+        if line.strip() != f"- plug: {plug}":
+            continue
+        for following in block[i + 1:]:
+            if following.strip() and not following.startswith("    "):
+                break
+            if following.strip() == f"slot: {slot}":
+                return True
+    return False
+
+
+new_lines = []
+for plug, slot in connections:
+    if not has_connection(plug, slot):
+        new_lines.extend([f"  - plug: {plug}\n", f"    slot: {slot}\n"])
+lines[header + 1:header + 1] = new_lines
+
 with open(path, "w", encoding="utf-8") as f:
     f.writelines(lines)
 PYEOF
@@ -1812,8 +1930,14 @@ model_json=""
 base_snap=""
 gadget_snap=""
 snapd_snap=""
+snapd_snap_explicit=0
 network_manager_snap=""
 extra_snaps=()
+waysem=0
+waysem_snap=""
+waysem_snapd_snap=""
+waysem_apps=()
+waysem_pairs=()
 desktop=""
 arch=""
 kde_session_snap=""
@@ -1855,7 +1979,11 @@ while [[ $# -gt 0 ]]; do
         --model) model_json="$2"; shift 2 ;;
         --base-snap) base_snap="$2"; shift 2 ;;
         --gadget-snap) gadget_snap="$2"; shift 2 ;;
-        --snapd-snap) snapd_snap="$2"; shift 2 ;;
+        --snapd-snap) snapd_snap="$2"; snapd_snap_explicit=1; shift 2 ;;
+        --waysem) waysem=1; shift ;;
+        --waysem-snap) waysem_snap="$2"; shift 2 ;;
+        --waysem-snapd-snap) waysem_snapd_snap="$2"; shift 2 ;;
+        --waysem-app) waysem_apps+=("$2"); shift 2 ;;
         --network-manager-snap) network_manager_snap="$2"; shift 2 ;;
         --kde-session-snap) kde_session_snap="$2"; shift 2 ;;
         --kde-plasma-snap) kde_plasma_snap="$2"; shift 2 ;;
@@ -2297,6 +2425,119 @@ elif [[ -n ${network_manager_snap} ]]; then
     extra_snaps+=("${network_manager_snap}")
 fi
 
+if [[ ${waysem} != 1 ]]; then
+    if [[ -n ${waysem_snap} || -n ${waysem_snapd_snap} || ${#waysem_apps[@]} -gt 0 ]]; then
+        echo "--waysem-snap, --waysem-snapd-snap and --waysem-app require --waysem." >&2
+        exit 1
+    fi
+fi
+if [[ ${waysem} == 1 ]]; then
+    if [[ -n ${waysem_snapd_snap} && ${snapd_snap_explicit} == 1 ]]; then
+        echo "--waysem-snapd-snap cannot be combined with --snapd-snap." >&2
+        exit 1
+    fi
+    if [[ -z ${waysem_snap} ]] && extra_snap_provided waysem; then
+        for f in "${extra_snaps[@]:-}"; do
+            [[ -n ${f} ]] || continue
+            name="$(basename "${f}" .snap)"
+            name="${name%%_*}"
+            if [[ ${name} == waysem ]]; then
+                waysem_snap="${f}"
+                break
+            fi
+        done
+    fi
+    if [[ -z ${waysem_snap} ]]; then
+        if [[ -f ${snaps_dir}/waysem.snap ]]; then
+            waysem_snap="${snaps_dir}/waysem.snap"
+        else
+            newest=""
+            for f in "${script_dir}/../waysem/snap/build"/waysem_*_amd64.snap; do
+                [[ -f ${f} ]] || continue
+                if [[ -z ${newest} || ${f} -nt ${newest} ]]; then
+                    newest="${f}"
+                fi
+            done
+            [[ -n ${newest} ]] && waysem_snap="${newest}"
+        fi
+    fi
+    if [[ -z ${waysem_snap} || ! -f ${waysem_snap} ]]; then
+        cat >&2 <<'EOF'
+ERROR: --waysem needs the waysem snap, but none was found.
+Build the waysem snap (../waysem/snap/build.sh) and/or run:
+  ./tools/waysem-build-inputs.sh
+or pass --waysem-snap <path>.
+EOF
+        exit 1
+    fi
+    if ! unsquashfs -cat "${waysem_snap}" meta/snap.yaml 2>/dev/null |
+        grep -qx 'name: waysem'; then
+        echo "ERROR: --waysem-snap ${waysem_snap} is not the waysem snap." >&2
+        exit 1
+    fi
+    if ! unsquashfs -l "${waysem_snap}" 2>/dev/null |
+        grep -q 'bin/waysem-bus$'; then
+        echo "ERROR: --waysem-snap ${waysem_snap} has no bin/waysem-bus." >&2
+        exit 1
+    fi
+    if ! extra_snap_provided waysem; then
+        extra_snaps+=("${waysem_snap}")
+    fi
+    if [[ -z ${waysem_snapd_snap} ]]; then
+        if [[ ${snapd_snap_explicit} == 1 && -n ${snapd_snap} ]]; then
+            waysem_snapd_snap="${snapd_snap}"
+        elif [[ -f ${snaps_dir}/waysem-snapd.snap ]]; then
+            waysem_snapd_snap="${snaps_dir}/waysem-snapd.snap"
+        else
+            cat >&2 <<'EOF'
+ERROR: --waysem needs the instrumented snapd snap, but none was found.
+Build the waysem-instrumentation snapd branch and cache it with:
+  ./tools/waysem-build-inputs.sh
+or pass --waysem-snapd-snap <path> (or --snapd-snap <path>).
+EOF
+            exit 1
+        fi
+    fi
+    if [[ ! -f ${waysem_snapd_snap} ]]; then
+        echo "File not found: ${waysem_snapd_snap}" >&2
+        exit 1
+    fi
+    if ! unsquashfs -cat "${waysem_snapd_snap}" usr/lib/snapd/snap-exec 2>/dev/null |
+        grep -q 'WAYSEM'; then
+        echo "ERROR: ${waysem_snapd_snap} does not carry the waysem instrumentation switch;" >&2
+        echo "build snapd from the waysem-instrumentation branch (tools/waysem-build-inputs.sh)." >&2
+        exit 1
+    fi
+    snapd_snap="${waysem_snapd_snap}"
+    for app in ${waysem_apps[@]+"${waysem_apps[@]}"}; do
+        app_snap=""
+        for f in "${extra_snaps[@]:-}"; do
+            [[ -n ${f} ]] || continue
+            stem="$(basename "${f}" .snap)"
+            if [[ ${stem%%_*} == "${app}" ]]; then
+                app_snap="${f}"
+                break
+            fi
+        done
+        if [[ -z ${app_snap} ]]; then
+            echo "--waysem-app ${app}: pass its snap with --snap." >&2
+            exit 1
+        fi
+        app_plugs="$(snap_plugs "${app_snap}")"
+        found=0
+        for plug in desktop wayland x11; do
+            if grep -qx "${plug}" <<<"${app_plugs}"; then
+                waysem_pairs+=("${app}:${plug}")
+                found=1
+            fi
+        done
+        if ((found == 0)); then
+            echo "--waysem-app ${app}: no desktop/wayland/x11 plug in ${app_snap}." >&2
+            exit 1
+        fi
+    done
+fi
+
 if [[ ${autologin} == 1 && -z ${user} ]]; then
     echo "--autologin requires --user <name> to be set." >&2
     exit 1
@@ -2473,6 +2714,10 @@ if [[ ${desktop} == gnome ]]; then
 fi
 require_toolbox_snaps
 "${desktop}_gadget_connections" "${BUILD_DIR}/squashfs-root/meta/gadget.yaml" "${nm_by_name}"
+if [[ ${waysem} == 1 ]]; then
+    waysem_instrument_gadget "${BUILD_DIR}/squashfs-root/meta/gadget.yaml" \
+        "${session_wrapper_args[0]}" ${waysem_pairs[@]+"${waysem_pairs[@]}"}
+fi
 mksquashfs "${BUILD_DIR}/squashfs-root" "${BUILD_DIR}/gadget.snap" -no-progress -noappend -comp zstd -Xcompression-level 1
 
 rm -rf "${BUILD_DIR}/squashfs-root" "${BUILD_DIR}/custom-core.snap"
