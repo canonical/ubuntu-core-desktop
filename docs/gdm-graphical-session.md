@@ -248,10 +248,26 @@ Mechanism and gotchas for any further unit in this style:
     spawn a second, UNCONFINED /usr/bin/gnome-keyring-daemon
     (`20260927-gnome-keyring-secret-service-activation.md`). Don't
     "fix" the disabled units.
-  * Duplicate session activation files for org.gnome.OnlineAccounts
-    and org.gnome.Identity exist in BOTH /usr/share/dbus-1/services
-    and /var/lib/snapd/dbus-1/services — both entries run the same
-    session snap app, so this is harmless, not a conflict to fix.
+  * Session D-Bus activation files: snapd generates
+    /var/lib/snapd/dbus-1/services/*.service (scanned via
+    /etc/dbus-1/session.d/snapd.session-services.conf) only for apps
+    that are services (`daemon: dbus` + `activates-on`), with
+    `SystemdService=` and `Exec=/usr/bin/snap run <snap>.<app>`.
+    Snapd does NOT create `/snap/bin/<snap>.<app>` wrappers for service
+    apps (`EnsureSnapBinaries` skips `app.IsService()`), so a vendored
+    /usr/share/dbus-1/services file pointing at a `/snap/bin` wrapper
+    for a daemon app shadows the working snapd file and fails
+    activation with "No such file or directory". That was the Online
+    Accounts/Identity failure; those vendored files are removed (do
+    not re-add them for daemon: dbus apps).
+  * Confined apps that use GNetworkMonitor or GProxyResolver need the
+    `network-status` plug connected: xdg-desktop-portal checks the
+    caller snap's `HasNetworkStatus` (from `snap routine portal-info`)
+    and returns `NotAllowed: This call is not available inside the
+    sandbox` for NetworkMonitor/ProxyResolver calls without it. In
+    Settings that denial makes the Online Accounts panel show its
+    "Offline — unable to connect accounts" banner and disables every
+    provider row; goa-daemon logs the same error at startup.
 
 Fast dev-iteration tip for `core-base-desktop`/`ubuntu-core-desktop-snapd`
 changes (saves ~10+ minutes per test cycle): `core-base-desktop`'s own
