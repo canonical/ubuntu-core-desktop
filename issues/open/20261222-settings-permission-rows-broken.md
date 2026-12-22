@@ -82,11 +82,13 @@ Two independent causes, not one.
    timeout when the dialog was dismissed. The 5 s waysem action timeout
    was a symptom, not the cause.
 
-The `gsettings` row is a separate UI gap: the snap's `gsettings` plug
-has no slot (the session snap exposes dconf through its own `dbus-dconf`
-slot), so the row is an empty combo with nothing to change. It should
-probably be hidden or disabled when no slot exists; that is a UI design
-decision, not part of the freeze fix.
+The `gsettings` row is a separate integration gap: the snap's
+`gsettings` plug has no slot (the session snap exposes dconf through its
+own `dbus-dconf` slot), so the row is an empty combo with nothing to
+change. The missing slot may also mean the app's own GSettings access is
+not granted; that needs a separate check. The row should probably be
+hidden or disabled when no slot exists, or a slot should be provided;
+that is a product/design decision, not part of the freeze fix.
 
 Permission rows also publish no checked/switch state through waysem.
 `AdwSwitchRow` is an activatable list row and the adapter publishes it
