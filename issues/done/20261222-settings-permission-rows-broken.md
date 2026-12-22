@@ -146,8 +146,8 @@ booted in a disposable VM overlay. Semantic waysem actions only.
 
 ## Remaining gaps
 
-- The `gsettings` row has no slot and cannot be changed. Decide whether
-  to hide zero-slot rows or provide a slot.
+- Zero-slot rows such as Calculator's `gsettings` row are hidden; see
+  the zero-slot row fix below.
 - Permission-row switch state is not published by waysem (see above).
 - The polkit authentication dialog is not published by waysem; record
   it as `WAYSEM_GAP` and verify only that Settings stays responsive.
@@ -155,8 +155,42 @@ booted in a disposable VM overlay. Semantic waysem actions only.
   and Autostart should use the permission store and the user autostart
   directory, not a dconf diff.
 
-## Status
+## Zero-slot row fix
 
-The freeze is fixed and verified. Keep this issue open only for the
-`gsettings` row decision (hide zero-slot rows or provide a slot); the
-other gaps are waysem coverage and QA-oracle notes.
+Decision: hide zero-slot rows in Settings rather than providing a
+`gsettings` slot.
+
+`gnome-desktop-runtime` commit c1b2b27 adds
+`patches/gnome-control-center-hide-zero-slot-snap-rows.patch`. In
+`add_snap_permissions()` (`panels/applications/cc-applications-panel.c`)
+it skips a plug when the filtered `available_slots` array is empty,
+before creating the row or incrementing `added`. This also keeps the
+Permissions group visibility correct when every plug is zero-slot.
+The change only hides unconnectable UI rows; `snap connections` still
+shows `gnome-calculator:gsettings` with no slot.
+
+## Zero-slot verification (2026-12-22)
+
+Rebuilt the content snap and a fresh waysem image (`pc.img` sha256
+69ceed64b7b0cc4f4ef655dad4ceaf9ad2fab0a7986fe1294c1a7d448461c67a,
+`gnome-desktop-runtime.snap` sha256
+05f8f45b2baa548e4b9a2597ab9b2e352fce7b60a9481f59799b045ccebfe199)
+and booted a disposable VM overlay. Semantic waysem actions only:
+
+- Calculator detail rows: Notifications, Run in Background, Autostart,
+  network, network-status and opengl are present; the `gsettings` row
+  is absent.
+- Settings app detail rows: Search, Notifications and Autostart are
+  present; no `gsettings` row.
+- Calculator Notifications toggle still writes `snap.gnome-calculator`
+  `no` then `yes` in the permission store and restores.
+- `snap connections gnome-calculator` still lists
+  `gnome-calculator:gsettings` with slot `-`.
+
+## Resolution
+
+Resolved locally on `desktop/26`: the freeze is fixed (437b787) and
+zero-slot permission rows are hidden (c1b2b27), both verified end to
+end on a rebuilt waysem image. The remaining notes are waysem coverage
+gaps (switch state publication, polkit shell dialog) and are tracked
+separately.

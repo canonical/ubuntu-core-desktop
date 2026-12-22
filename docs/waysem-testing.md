@@ -344,12 +344,15 @@ dbus-send --session --print-reply \
 
 Use the `background` table for Run in Background. The Autostart row
 creates or removes a .desktop file or symlink in the app's user
-autostart directory. Snap interface rows (for example `network`) ask
-snapd to change the connection, which requires polkit authorization;
-the authentication dialog is GNOME Shell chrome and is not published by
-waysem, so record it as `WAYSEM_GAP`. The Settings window must stay
-responsive while that dialog is open; verify with a second semantic
-action such as Back rather than waiting for the action deadline.
+autostart directory. Plugs with no candidate slot on the system (for
+example `gsettings` on Ubuntu Core) are hidden from the permission list
+rather than shown as an empty combo. Snap interface rows (for example
+`network`) ask snapd to change the connection, which requires polkit
+authorization; the authentication dialog is GNOME Shell chrome and is
+not published by waysem, so record it as `WAYSEM_GAP`. The Settings
+window must stay responsive while that dialog is open; verify with a
+second semantic action such as Back rather than waiting for the action
+deadline.
 
 ### GTK4 desktop-snaps comparison (Core side)
 
