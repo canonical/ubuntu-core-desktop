@@ -113,8 +113,8 @@ hundreds of megabytes of build packages and snaps, and repeats that
 on every rebuild. Install and run pkgproxy first:
 
     sudo snap install pkgproxy
-    pkgproxyctl setup snapcraft | sh    # what snapcraft builds download
-    pkgproxyctl setup lxd-remote | sh   # its build images
+    pkgproxy.pkgproxyctl setup snapcraft | sh    # what snapcraft builds download
+    pkgproxy.pkgproxyctl setup lxd-remote | sh   # its build images
 
 The same applies to apt and Go module fetches. A slow build without
 a cache is expected — set the proxy up rather than blaming the build

@@ -9,6 +9,24 @@ instrumented from first boot.
 
 Do not use `--waysem` for production or release images.
 
+## 0. Host prerequisites
+
+Follow `docs/building.md` for the base tools. For bridged QEMU (`run-qemu.sh
+--net bridge`) also check:
+
+```bash
+# Required by -netdev bridge (docs/build-tools.md):
+sudo chmod u+s /usr/lib/qemu/qemu-bridge-helper
+grep -qx 'allow qemubr0' /etc/qemu/bridge.conf 2>/dev/null ||
+  echo 'allow qemubr0' | sudo tee -a /etc/qemu/bridge.conf
+# The LXD bridge is socket-activated; wake it before booting:
+lxc list >/dev/null
+ip link show qemubr0
+```
+
+For snapcraft builds, pkgproxy is recommended (`pkgproxy.pkgproxyctl
+setup snapcraft | sh` and `pkgproxy.pkgproxyctl setup lxd-remote | sh`).
+
 ## 1. Prepare the waysem inputs
 
 You need a waysem checkout and the instrumented snapd snap from the
@@ -16,8 +34,14 @@ You need a waysem checkout and the instrumented snapd snap from the
 
 ```bash
 git clone https://github.com/chris-bainbridge/waysem ../waysem
-# The snapd fork branch is expected in local-sources/ubuntu-core-desktop-snapd:
+
+# The snapd fork branch must exist in the local-sources checkout and be
+# based on current desktop/26. If it is not present, fetch it from the
+# waysem snapd fork (replace <fork-url>):
 git -C local-sources/ubuntu-core-desktop-snapd branch --list waysem-instrumentation
+# git -C local-sources/ubuntu-core-desktop-snapd fetch <fork-url> \
+#   waysem-instrumentation:waysem-instrumentation
+
 ./tools/waysem-build-inputs.sh
 ```
 
@@ -33,7 +57,20 @@ with `--snapd-snap FILE`; `build.sh --waysem` validates that it contains the
 waysem switch. The helper also accepts `--waysem-snap FILE` to use a
 prebuilt waysem snap. Keep the fork branch rebased on current `desktop/26`:
 a stale snapd can fail first-boot seeding when the image carries newer snaps
-(for example newer polkit policy annotations).
+(for example newer polkit policy annotations); the helper rejects a branch
+that is not based on `desktop/26`.
+
+For the GTK4 desktop-snaps comparison suite (which lives on the waysem
+branch `t64-gtk4-snaps-compare` until merged), add a separate worktree:
+
+```bash
+git -C ../waysem fetch origin t64-gtk4-snaps-compare
+git -C ../waysem worktree add ../waysem-gtk4 t64-gtk4-snaps-compare
+```
+
+Use `../waysem` (main) for the image's waysem snap and for the stock real-app
+and Settings QA tests. The GTK4 comparison suite is exported from
+`../waysem-gtk4` later.
 
 ## 2. Build a waysem test image
 
@@ -74,45 +111,112 @@ Use `--waysem-snap PATH` or `--waysem-snapd-snap PATH` to override the
 cached snap paths. `--waysem-snapd-snap` cannot be combined with
 `--snapd-snap`.
 
+Record build provenance for evidence:
+
+```bash
+cat snaps/.build-state/waysem-inputs.txt
+sha256sum snaps/waysem.snap snaps/waysem-snapd.snap build-waysem/pc.img
+git rev-parse HEAD
+```
+
 ## 3. Boot a disposable VM and prepare the session
 
-Boot a fresh overlay, never the base image. For example with the repository
-QEMU helper:
+Choose a free MAC; never copy the example blindly on a shared host:
 
 ```bash
-./run-qemu.sh --overlay build-waysem/pc.img.overlay.qcow2 \
-  --net bridge --bridge qemubr0 --mac 52:54:00:5a:03:01
+ps -eo args= | awk '$1 ~ /^qemu-system/ {
+  for (i = 1; i <= NF; i++) if ($i ~ /^mac=/) {
+    sub(/^mac=/, "", $i); sub(/,.*/, "", $i); print $i
+  }
+}'
+MAC=52:54:00:5a:03:01   # replace with a MAC not listed above
+rm -f build-waysem/pc.img.overlay.qcow2   # start from a fresh overlay
+
+./run-qemu.sh --image build-waysem/pc.img \
+  --overlay build-waysem/pc.img.overlay.qcow2 \
+  --net bridge --bridge qemubr0 --mac "$MAC"
 ```
 
-Resolve the guest IP with `ip neigh show dev qemubr0` and log in as root
-with the build-time key (`ssh root@<guest-ip>`). The waysem repository also
-has VM helpers in `../waysem/core-desktop/lib.sh` (`core_boot`, `core_ssh`,
-`core_stop_vm`) and full details in `../waysem/docs/core-desktop.md`.
-
-Wait for the session and prepare it:
+`--image` is required because the build directory is not `build`. Add
+`--vnc` if a graphical console is needed. Resolve the guest IP and wait for
+the session:
 
 ```bash
-ssh root@<guest-ip> 'snap wait system seed.loaded'
-# wait until loginctl shows test on seat0 and /run/user/1000/wayland-0 exists
+GUEST_IP=$(ip neigh show dev qemubr0 |
+  awk -v mac="$(tr 'A-F' 'a-f' <<<"$MAC")" \
+    'tolower($0) ~ mac { print $1 }' | tail -n1)
+echo "$GUEST_IP"
+
+SSH="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@$GUEST_IP"
+$SSH 'snap wait system seed.loaded'
+until $SSH 'loginctl list-sessions --no-legend | grep -q " seat0 " &&
+  test -e /run/user/1000/wayland-0 &&
+  pgrep -u test -x gnome-shell >/dev/null'; do
+  sleep 2
+done
 ```
 
-Upload a clean waysem export and a pure-Python pytest bundle outside
-`/home/test` (for example `/var/tmp/waysem/repo` and `/var/tmp/waysem/pylib`,
-owned by `test:test`). Then run the session preparation and stop the image's
-bus daemon so tests can start their own:
+## 4. Build the pytest bundle, upload, and prepare the guest
+
+The Core image has no system `python3` or pytest. Build a pure-Python pytest
+bundle on the host and upload it with a clean export of the committed waysem
+tree, outside `/home/test`:
 
 ```bash
-ssh root@<guest-ip> '/var/tmp/waysem/repo/core-desktop/guest/waysem-session-prep test'
-ssh root@<guest-ip> 'runuser -u test -- env XDG_RUNTIME_DIR=/run/user/1000 \
+PYLIB=/var/tmp/opencode/waysem/pylib
+rm -rf "$PYLIB" && mkdir -p "$PYLIB"
+base=$(python3 -c 'import os, pytest; print(os.path.dirname(os.path.dirname(pytest.__file__)))')
+for m in pytest _pytest pluggy iniconfig packaging pygments; do
+  cp -a "$base/$m" "$PYLIB/"
+done
+cp -a "$base"/pytest-*.dist-info "$PYLIB/" 2>/dev/null || true
+cp -a "$base/py.py" "$PYLIB/" 2>/dev/null || true
+find "$PYLIB" -name __pycache__ -type d -prune -exec rm -rf {} +
+
+# Stock real-app and Settings QA suite (main):
+git -C ../waysem archive --format=tar HEAD | $SSH \
+  'rm -rf /var/tmp/waysem/repo && mkdir -p /var/tmp/waysem/repo &&
+   tar -x -C /var/tmp/waysem/repo -f -'
+tar -C "$PYLIB" -cf - . | $SSH \
+  'rm -rf /var/tmp/waysem/pylib && mkdir -p /var/tmp/waysem/pylib &&
+   tar -x -C /var/tmp/waysem/pylib -f -'
+$SSH 'mkdir -p /var/tmp/waysem/evidence /home/test/waysem-tmp &&
+  chown -R test:test /var/tmp/waysem /home/test/waysem-tmp'
+
+$SSH '/var/tmp/waysem/repo/core-desktop/guest/waysem-session-prep test'
+$SSH 'runuser -u test -- env XDG_RUNTIME_DIR=/run/user/1000 \
   DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
   systemctl --user stop snap.waysem.waysem-bus'
+# Avoid snap run --shell cwd issues on a fresh VM:
+$SSH 'install -d -m 0755 -o root -g root /var/lib/snapd/void'
 ```
 
-Run tests as the session user `test` (uid 1000) with the Core environment.
-The essential variables are:
+For the GTK4 comparison suite, export the branch worktree and the 15 local
+snaps separately (replace `DESKTOP_SNAPS` with the desktop-snaps build
+directory containing the 15 snap files listed in `profiles.json`):
 
-```sh
-HOME=/home/test XDG_RUNTIME_DIR=/run/user/1000 \
+```bash
+GTK4=/var/tmp/gtk4-snaps-compare
+git -C ../waysem-gtk4 archive --format=tar HEAD | $SSH \
+  "rm -rf $GTK4/repo && mkdir -p $GTK4/repo && tar -x -C $GTK4/repo -f -"
+tar -C "$PYLIB" -cf - . | $SSH \
+  "rm -rf $GTK4/pylib && mkdir -p $GTK4/pylib && tar -x -C $GTK4/pylib -f -"
+DESKTOP_SNAPS=/path/to/desktop-snaps/snaps
+tar -C "$DESKTOP_SNAPS" -cf - \
+  $(cd "$GTK4/repo" && python3 -c 'import json; p=json.load(open("tests/gtk4_snaps_compare/profiles.json")); print(" ".join(c["snap_file"] for a in p["apps"].values() for c in a["core"]["candidates"]))') |
+  $SSH "rm -rf $GTK4/snaps && mkdir -p $GTK4/snaps && tar -x -C $GTK4/snaps -f -"
+$SSH "mkdir -p $GTK4/evidence && chown -R test:test $GTK4"
+```
+
+If the `profiles.json` layout differs, copy the 15 `.snap` files listed by
+`tests/gtk4_snaps_compare/profiles.json` into `$GTK4/snaps` manually.
+
+## 5. Run the coverage tests
+
+Define the Core session environment once on the host:
+
+```bash
+GUEST_ENV="HOME=/home/test XDG_RUNTIME_DIR=/run/user/1000 \
 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
 WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland \
 XDG_CURRENT_DESKTOP=ubuntu:GNOME XDG_SESSION_TYPE=wayland \
@@ -121,48 +225,112 @@ WAYSEM_TARGET=core-desktop WAYSEM_REAL_APP_TARGET=core \
 WAYSEM_E2E_RUNTIME_DIR=/run/user/1000/snap.waysem \
 WAYSEM_E2E_HOME=/home/test \
 WAYSEM_LAUNCH_WRAPPER=/var/tmp/waysem/repo/core-desktop/guest/waysem-snap-launch \
-PYTHONPATH=/var/tmp/waysem/pylib:/var/tmp/waysem/repo/python
+WAYSEM_APP_START_TIMEOUT=60 \
+PYTHONPATH=/var/tmp/waysem/pylib:/var/tmp/waysem/repo/python"
 ```
 
-The Core image has no system `python3` or pytest on `PATH`; use
-`/snap/core24/current/usr/bin/python3` with the pure-Python pytest bundle.
-Applications are launched through
-`core-desktop/guest/waysem-snap-launch` (for example
-`/snap/bin/ubuntu-desktop-session.gnome-control-center`).
+### Stock real-app comparison
 
-## 4. Repeat the coverage tests
+Run all stock workflows, or one test file/node. Results are appended as
+canonical JSONL; remove old results first for a clean run:
 
-The test suites live in the waysem repository:
+```bash
+$SSH "rm -f /var/tmp/waysem/evidence/core.jsonl"
+$SSH "runuser -u test -- env -u WAYSEM_E2E_BUS_ROLES $GUEST_ENV \
+  WAYSEM_REAL_APP_RESULTS=/var/tmp/waysem/evidence/core.jsonl \
+  WAYSEM_REAL_APP_EVIDENCE=/var/tmp/waysem/evidence/core \
+  bash -lc 'cd /var/tmp/waysem/repo &&
+    /snap/core24/current/usr/bin/python3 -m pytest tests/real_apps \
+      --ignore=tests/real_apps/test_support.py -q -rs -p no:cacheprovider \
+      --basetemp=/home/test/waysem-tmp/real-apps'"
 
-- **Stock real-app comparison:** `tests/real_apps/` runs the stock apps
-  (`settings`, `files`, `terminal`, `browser`, `app_store`, `wallet`) on
-  Core and classic. See `../waysem/docs/real-app-comparison.md`. On Core,
-  run as `test` with the environment above and a results path under the
-  guest evidence directory.
-- **Installable GTK4 desktop-snaps comparison:** branch
-  `t64-gtk4-snaps-compare` (or `main` once merged) has
-  `tests/gtk4_snaps_compare/` for the 15 desktop-snaps apps. It includes
-  `install_preflight.py` (Core snap install/connect/preflight, classic deb
-  fallback), one workflow per app and `compare_gtk4.py`. See
-  `../waysem/docs/gtk4-snaps-comparison.md`. Local snaps are passed from
-  the desktop-snaps build outputs; no external network is used by the
-  workflows.
-- **Settings QA checklist:** `tests/settings_qa/CHECKLIST.md` in the waysem
-  repository lists every Settings sidebar panel and control with steps,
-  expected results, independent oracles and restore checks. Drive the UI
-  through waysem, record each item as `PASS`, `PASS (gap noted)`, `FAIL`,
-  `WAYSEM_GAP`, `BLOCKED` or `N/A`, and keep the clarity feedback. Use the
-  disposable guest admin password `testpw` for authentication dialogs; read
-  session GSettings through
-  `snap run --shell ubuntu-desktop-session -c 'gsettings ...'` as `test`.
+# Automated Settings workflows (read-only/ reversible):
+$SSH "runuser -u test -- env -u WAYSEM_E2E_BUS_ROLES $GUEST_ENV \
+  WAYSEM_REAL_APP_RESULTS=/var/tmp/waysem/evidence/core.jsonl \
+  WAYSEM_REAL_APP_EVIDENCE=/var/tmp/waysem/evidence/core \
+  bash -lc 'cd /var/tmp/waysem/repo &&
+    /snap/core24/current/usr/bin/python3 -m pytest \
+      tests/real_apps/test_settings.py -q -rs -p no:cacheprovider \
+      --basetemp=/home/test/waysem-tmp/settings'"
+```
 
-Collect before/after trees, action records, oracle output, screenshots (only
-when the tree cannot verify a visual result), logs, and a results table under
-a fresh directory such as `/var/tmp/opencode/waysem/<run>/` in the guest or
-host. Stop the VM and remove the overlay/lease when finished; restore all
-settings and delete fixtures.
+The Settings QA checklist is an agent-driven manual checklist, not a pytest
+file: read and execute `/var/tmp/waysem/repo/tests/settings_qa/CHECKLIST.md`
+(see its `README.md` for driving Settings through waysem and recording
+statuses). Use the disposable guest password `testpw` for authentication
+dialogs and read session GSettings with:
 
-## 5. Report a bug with a waysem reproduction
+```bash
+$SSH 'runuser -u test -- env XDG_RUNTIME_DIR=/run/user/1000 \
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
+  snap run --shell ubuntu-desktop-session -c "gsettings get org.gnome.desktop.interface color-scheme"'
+```
+
+### GTK4 desktop-snaps comparison (Core side)
+
+Install/connect/preflight the 15 local snaps as root, then run the workflows
+as `test` (see `$GTK4/repo/docs/gtk4-snaps-comparison.md` for per-app details
+and the classic side):
+
+```bash
+$SSH "PYTHONPATH=$GTK4/pylib:$GTK4/repo/python \
+  /snap/core24/current/usr/bin/python3 \
+  $GTK4/repo/tests/gtk4_snaps_compare/install_preflight.py \
+  core-install --snaps-dir $GTK4/snaps \
+  --inventory-out $GTK4/evidence/core-install.json"
+$SSH "PYTHONPATH=$GTK4/pylib:$GTK4/repo/python \
+  /snap/core24/current/usr/bin/python3 \
+  $GTK4/repo/tests/gtk4_snaps_compare/install_preflight.py \
+  core-preflight --inventory-out $GTK4/evidence/core-preflight.json"
+
+$SSH "runuser -u test -- env -u WAYSEM_E2E_BUS_ROLES \
+  HOME=/home/test XDG_RUNTIME_DIR=/run/user/1000 \
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
+  WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland \
+  XDG_CURRENT_DESKTOP=ubuntu:GNOME XDG_SESSION_TYPE=wayland \
+  XDG_SESSION_DESKTOP=ubuntu DESKTOP_SESSION=ubuntu \
+  XDG_SEAT=seat0 XDG_VTNR=2 \
+  WAYSEM_TARGET=core-desktop WAYSEM_E2E_RUNTIME_DIR=/run/user/1000/snap.waysem \
+  WAYSEM_E2E_HOME=/home/test \
+  WAYSEM_LAUNCH_WRAPPER=$GTK4/repo/core-desktop/guest/waysem-snap-launch \
+  WAYSEM_GTK4_SNAPS_TARGET=core \
+  WAYSEM_GTK4_SNAPS_RESULTS=$GTK4/evidence/core.jsonl \
+  WAYSEM_GTK4_SNAPS_EVIDENCE=$GTK4/evidence/core \
+  WAYSEM_APP_START_TIMEOUT=60 \
+  PYTHONPATH=$GTK4/pylib:$GTK4/repo/python \
+  /snap/core24/current/usr/bin/python3 -m pytest tests/gtk4_snaps_compare \
+    --ignore=tests/gtk4_snaps_compare/test_support.py \
+    -q -rs -p no:cacheprovider --basetemp=/home/test/waysem-gtk4-snaps-tmp"
+```
+
+Run the pytest command from `$GTK4/repo` (for example via
+`bash -lc 'cd /var/tmp/gtk4-snaps-compare/repo && ...'`); the host
+comparison with classic uses `compare_gtk4.py` as documented in
+`docs/gtk4-snaps-comparison.md`.
+
+## 6. Collect evidence and tear down
+
+```bash
+EVID=/var/tmp/opencode/waysem/waysem-run-$(date -u +%Y%m%d-%H%M%S)
+mkdir -p "$EVID"
+scp -r -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  root@"$GUEST_IP":/var/tmp/waysem/evidence/. "$EVID"/
+scp -r -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  root@"$GUEST_IP":/var/tmp/gtk4-snaps-compare/evidence/. "$EVID"/gtk4/ 2>/dev/null || true
+$SSH 'journalctl -b --no-pager' > "$EVID/journal.log"
+(cd "$EVID" && find . -type f ! -name SHA256SUMS -print0 |
+  LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)
+
+$SSH 'poweroff' || true
+# Wait for QEMU to exit, then remove the disposable overlay:
+rm -f build-waysem/pc.img.overlay.qcow2
+```
+
+Alternatively, the waysem repository's `core-desktop/lib.sh` provides
+`core_boot`/`core_stop_vm` helpers that handle the disposable overlay and
+MAC reservation.
+
+## 7. Report a bug with a waysem reproduction
 
 Follow `docs/issue-tracking-system.md` and search existing `issues/` first.
 When filing an issue, include:
@@ -170,9 +338,9 @@ When filing an issue, include:
 - the build provenance: `build.sh` options, `snaps/waysem.snap` and
   `snaps/waysem-snapd.snap` sha256 from
   `snaps/.build-state/waysem-inputs.txt`, and the image commit;
-- the VM setup (fresh overlay, headless/bridged, test user `test`);
+- the VM setup (fresh overlay, bridged/headless, test user `test`);
 - the checklist item ID or workflow name (for example `APP-4` or
-  `test_settings.py::test_settings_appearance_reversible`);
+  `tests/real_apps/test_settings.py::test_settings_appearance_reversible`);
 - exact steps through Settings/waysem, expected vs actual result, and
   independent oracle/journal evidence;
 - whether the limitation is an app/Core bug or a `WAYSEM_GAP` (the tree did
