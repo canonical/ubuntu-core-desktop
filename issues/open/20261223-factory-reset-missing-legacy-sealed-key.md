@@ -34,9 +34,10 @@ tokens on both `/dev/vda4` (`ubuntu-save-enc`) and `/dev/vda5`
 `ubuntu-save.recovery.sealed-key.factory-reset` is not written.
 
 snapd's `writeFactoryResetMarker` in
-`overlord/devicestate/handlers_install.go` (line 869 in the snapd source
-used for this test; `local-sources/ubuntu-core-desktop-snapd`)
-unconditionally digests the legacy sealed-key file via
+`overlord/devicestate/handlers_install.go` (in
+`local-sources/ubuntu-core-desktop-snapd`, function at line 808 and
+`fileDigest` call at line 811) unconditionally digests the legacy
+sealed-key file via
 `fileDigest(device.FactoryResetFallbackSaveSealedKeyUnder(...))` when
 encryption is enabled, so it gets ENOENT and aborts before writing the
 marker. The directory `/run/mnt/ubuntu-seed/device/fde` exists and is
@@ -67,7 +68,7 @@ never created for token-based FDE.
 
 ## Notes
 
-This failure is independent of the `drm_log` kernel command-line change;
-it occurs in the factory-reset task itself. Found during the 4K
-recovery-mode and factory-reset test tracked in
-`20261223-hidpi-4k-boot-and-recovery.md`.
+This failure is not caused by the `drm_log` kernel command-line change;
+it occurs in the factory-reset task itself, although it was not retested
+without `drm_log`. Found during the 4K recovery-mode and factory-reset
+test tracked in `20261223-hidpi-4k-boot-and-recovery.md`.

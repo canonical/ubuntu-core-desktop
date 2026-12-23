@@ -8,10 +8,13 @@ through Wayland, but the text before GDM (GRUB, kernel messages and
 some recovery paths) can be extremely small.
 
 4K VM tests found that enabling `drm_log` hides the Plymouth FDE
-recovery-key prompt and the recovery and factory-reset messages: with
+recovery-key prompt and the recovery and factory-reset messages. With
 fbcon gone, Plymouth falls back to a text display on `/dev/tty1` that
-is not rendered. The cmdline change was therefore reverted; enabling
-`drm_log` is blocked until that path is fixed.
+is not rendered; the fallback was confirmed with Plymouth debug for
+the FDE prompt and inferred from the unchanged 1280x800 firmware
+scanout for recovery and factory reset. The cmdline change was
+therefore reverted; enabling `drm_log` is blocked until that path is
+fixed.
 
 ## Motivation
 
@@ -110,13 +113,15 @@ screen.
   invisible; the display stays on the 1280x800 firmware screen (and
   manual `plymouth display-message` also produces no visible change).
   Recovery `snap reboot --run` returns to run mode.
-- Factory reset also fails independently of `drm_log`: snapd errors
-  with `cannot write the marker file: open
+- Factory reset also fails from a cause unrelated to `drm_log`: snapd
+  errors with `cannot write the marker file: open
   /run/mnt/ubuntu-seed/device/fde/ubuntu-save.recovery.sealed-key.factory-reset:
   no such file or directory`. Core26 uses `ubuntu-fde` LUKS tokens,
   while snapd `writeFactoryResetMarker` expects a legacy sealed-key
   file. The system stays stuck in factory-reset mode. Tracked in
-  `20261223-factory-reset-missing-legacy-sealed-key.md`.
+  `20261223-factory-reset-missing-legacy-sealed-key.md`. The failure
+  was not retested without `drm_log`, but its root cause is in snapd's
+  marker handling.
 
 ### GRUB
 
@@ -270,17 +275,21 @@ Test cmdline: `plymouth.enable=0`, no `quiet`, GDM masked/stopped,
   defaults...'`, but the display stays on the 1280x800 firmware screen
   and the message is invisible. Manual `plymouth display-message` also
   produces no visible change.
-- Factory reset completion: FAIL independently of `drm_log`. snapd
-  task fails with `cannot write the marker file: open
+- Factory reset completion: FAIL from a cause unrelated to `drm_log`.
+  snapd task fails with `cannot write the marker file: open
   /run/mnt/ubuntu-seed/device/fde/ubuntu-save.recovery.sealed-key.factory-reset:
   no such file or directory`; core26 uses `ubuntu-fde` LUKS tokens,
   while `writeFactoryResetMarker` expects a legacy sealed-key file.
   The system stays in factory-reset mode and re-enters it on reboot;
   `snap reboot --run` fails with unsupported mode `factory-reset`.
   Tracked in `20261223-factory-reset-missing-legacy-sealed-key.md`.
+  This was not retested without `drm_log`, but the failing code path is
+  in snapd's marker handling.
 - Recovery/factory-reset boots were not re-run with `plymouth.debug`;
   the same DRM head-init race as the FDE prompt is inferred from the
-  1280x800 firmware scanout and the first `drm_log` write timing.
+  unchanged 1280x800 firmware scanout. Recovery later switched to 4K
+  on the first `drm_log` write; factory-reset mode showed no later 4K
+  switch or `drm_log` write.
 
 ## Plan
 
