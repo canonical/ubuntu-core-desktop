@@ -16,6 +16,32 @@ localized-digit layouts can remap top-row digits. Laptops often have no
 numeric keypad. A production image must not require a US keyboard to
 unlock encrypted storage.
 
+## Status
+
+Local implementation is complete and verified end to end on an encrypted
+Secure Boot + swtpm VM using rebuilt local `snapd`/`provd` snaps and a
+repacked `pc-kernel` initrd. Commits are on the local branches only and
+have not been pushed:
+
+- snapd (`desktop/26`): `eb7b15fd09`, `9ed477a12e` (listener and Core
+  Desktop release gate), `9ca33298d8`, `b99d165e8d` (full XKB encoding
+  and initrd validation/fallback), `c23a836dfd`, `bb08c22432` (narrow
+  sync API and force-repair fix).
+- provd (`core26-provd`): `c23d3eae5e`, `67705e1a5f`.
+- provd-snap (`main`): `61dcd2db05`.
+- root (`desktop/26`): `170e271733` (`build.sh` gadget connection).
+
+Still open before production:
+
+- Ship the initrd change: upload `ubuntu-core-initramfs` and rebuild
+  `pc-kernel` on Launchpad (local test used a snakeoil-signed repack).
+- Recovery mode (`ubuntu-seed`) is tracked in
+  `20261223-fde-recovery-mode-keyboard.md`.
+- Prompt toggle hint and Plymouth last-layout indicator bug.
+- Wizard UI display of sync errors; minor Phase 1/Phase 3 edge cases.
+- Push/open upstream changes and decide on the upstream Ubuntu Core
+  report using the notes below.
+
 ## Context
 
 - The first-boot wizard backend (`provd`) calls
@@ -40,23 +66,29 @@ unlock encrypted storage.
 - Snapd's `update-gadget-cmdline` path calls `observeCommandLineUpdate()`,
   records the old and candidate command lines in the modeenv, and
   reseals the TPM policy before writing the boot variables.
-- Current snapd has `ensureEarlyBootXKBConfigUpdated()` gated on
-  `model.HybridClassic()`. Core Desktop models are not hybrid, so snapd
-  never writes `snapd.xkb` after the wizard changes the layout.
-- Even without that gate, `keyboard.XKBConfigListener` watches `/etc`
-  and `/etc/default`. On Core Desktop, `systemd-localed` is configured
-  with `SYSTEMD_ETC_VCONSOLE_CONF=/etc/writable/vconsole.conf` and writes
-  that file with temp-file plus rename in `/etc/writable`. The watched
-  paths are symlinks to that file, so inotify on `/etc` does not see the
-  change.
+- Before the local fixes, snapd's `ensureEarlyBootXKBConfigUpdated()` was
+  gated on `model.HybridClassic()`. Core Desktop models are not hybrid,
+  so snapd never wrote `snapd.xkb` after the wizard changed the layout.
+  Fixed by `eb7b15fd09` and `9ed477a12e` (Core Desktop release info is
+  `ID=ubuntu-core`, `VARIANT_ID=desktop`, `VERSION_ID=26`).
+- Before the local fix, `keyboard.XKBConfigListener` watched `/etc` and
+  `/etc/default`. On Core Desktop, `systemd-localed` is configured with
+  `SYSTEMD_ETC_VCONSOLE_CONF=/etc/writable/vconsole.conf` and writes that
+  file with temp-file plus rename in `/etc/writable`. The watched paths
+  are symlinks to that file, so inotify on `/etc` did not see the change.
+  Fixed by resolving symlink targets and watching their parent
+  directories (`eb7b15fd09`).
 - `update-gadget-cmdline` updates only the run-mode bootloader on
   `ubuntu-boot`. Recovery mode uses a separate bootloader config on
   `ubuntu-seed`; snapd does not currently update recovery command lines.
-- `snapd.xkb` is a comma-separated single-layout encoding:
-  `layout,model,variant,options`. `KernelCommandLineFragment()` keeps
-  only the first layout and variant. XKB itself uses commas inside
-  multi-layout lists, so preserving multiple layouts needs a new encoding
-  or escaping scheme in both snapd and the initrd parser.
+- The legacy `snapd.xkb` argument is a comma-separated single-layout
+  encoding: `layout,model,variant,options`, and
+  `KernelCommandLineFragment()` originally kept only the first layout and
+  variant. XKB itself uses commas inside multi-layout lists, so the local
+  fix keeps the legacy argument for older initrds and adds a companion
+  `snapd.xkb.full="layouts|model|variants|options"` argument; the updated
+  `set-plymouth-keymap` prefers it, validates names, appends a `us`
+  fallback, and adds a group toggle when multiple layouts are present.
 - Current FDE supports TPM auto-unlock and recovery-key fallback. A
   user-set passphrase unlock flow is not implemented; snapd and secboot
   can prompt for passphrases, but our installer does not create passphrase
@@ -66,14 +98,15 @@ unlock encrypted storage.
 
 - `provd` writes through system-level localed, not only per-user GNOME
   settings. The missing listener event is a snapd/Core path bug.
-- The shipped `snaps/snapd.snap` is `2.76.3+gdev.75` and contains the
-  early-commit fix (`earlyCommitCommandLineAppendTransaction`). The
-  current local snapd tree also has it.
-- The current `pc-kernel_4023` `kernel.efi` contains
-  `set-plymouth-keymap` and the `snapd.xkb` handling. The service is
-  enabled in `sysinit.target.wants` and ordered before
-  `plymouth-start.service`. Runtime behaviour with a real unlock prompt
-  is not yet verified.
+- The originally shipped `snaps/snapd.snap` was `2.76.3+gdev.75` and
+  contains the early-commit fix (`earlyCommitCommandLineAppendTransaction`).
+  The local tree and rebuilt snap now include the early-boot XKB fixes
+  (`2.76.3+gdev.81`).
+- `pc-kernel` 4023 and 4051 `kernel.efi` contain `set-plymouth-keymap`
+  and the `snapd.xkb` handling. The service is enabled in
+  `sysinit.target.wants` and ordered before `plymouth-start.service`.
+  Runtime behaviour with a real unlock prompt is now verified on both the
+  stock legacy parser and the repacked updated script (Phase 4A/4B).
 - The recovery key parser accepts ASCII digits and optional spaces or
   hyphens. It does not accept localized digits.
 
@@ -284,7 +317,6 @@ The matrix from the Phase 3 investigation classifies 99 layouts:
   Go/shell charset differences, and an invalid `grp:` option suppresses
   the fallback toggle. The prompt layout-toggle hint was deferred
   because the chord depends on the preserved `grp:` option.
-
 - 2026-12-23: Regular Ubuntu Core checked. Its terminal first-boot
   `console-conf` has no keyboard-layout step (verified on a fresh UC26
   image and source), so there is no "selected layout ignored" bug
@@ -514,7 +546,9 @@ be reported separately.
 
 ## Related
 
+- `20261223-fde-recovery-mode-keyboard.md`
 - `20261221-plymouth-reload-drm-heads-race.md`
+- `20261221-investigate-swtpm-fde-boot-failure.md`
 - `20261218-production-image-build-and-ssh-defaults.md`
 - `20261221-installer-preflight-encryption-check.md`
 - `20261120-installer-test-keyboard-layout.md`
