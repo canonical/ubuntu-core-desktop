@@ -58,7 +58,7 @@ specific bug.
 ## Models
 
 - Sub-agents on this project run on OpenRouter with open-weight
-  models. Use **`deepseek-v4.1-flash-1017`** for everything: set it
+  models. Use **`deepseek-v4.1-flash-1214`** for everything: set it
   explicitly in the dispatch's model field rather than leaving the
   model unset (an unset model inherits the manager's own default,
   which may not be the model you intended). Capability profile and
