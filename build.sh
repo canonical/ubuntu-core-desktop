@@ -709,6 +709,14 @@ connections.extend([
     ("provd:hostname-control", "system:hostname-control"),
     ("provd:locale-control", "system:locale-control"),
     ("provd:timezone-control", "system:timezone-control"),
+    # Phase 2 (non-US FDE unlock): after SetX11Keyboard, provd asks snapd
+    # to store the selected XKB layout in the early boot kernel command
+    # line and waits for the resealed update-gadget-cmdline change, so the
+    # initrd unlock prompt does not fall back to the US layout. The
+    # endpoint is only reachable over /run/snapd-snap.socket by a snap
+    # that plugs this interface; the implicit core snap provides the slot.
+    ("provd:snap-early-boot-xkb-control",
+     "system:snap-early-boot-xkb-control"),
     ("provd:dbus-dconf", f"{session}:dbus-dconf"),
     # The session's own dconf client edge. The plug is deliberately
     # named "gsettings": GLib runs `snapctl is-connected gsettings` to
