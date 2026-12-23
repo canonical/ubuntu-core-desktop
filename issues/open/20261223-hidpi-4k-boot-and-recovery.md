@@ -7,10 +7,11 @@ early boot and recovery is unreadable. Normal desktop sessions scale
 through Wayland, but the text before GDM (GRUB, kernel messages and
 some recovery paths) can be extremely small.
 
-This becomes a higher-risk change if `drm_log` is enabled without
-checking Plymouth. A failure there could hide the FDE unlock prompt
-or the factory-reset message. No 4K VM test has been run yet, so the
-actual readability of the Plymouth prompt is still unverified.
+4K VM tests found that enabling `drm_log` hides the Plymouth FDE
+recovery-key prompt and the recovery and factory-reset messages: with
+fbcon gone, Plymouth falls back to a text display on `/dev/tty1` that
+is not rendered. The cmdline change was therefore reverted; enabling
+`drm_log` is blocked until that path is fixed.
 
 ## Motivation
 
@@ -33,29 +34,39 @@ screen.
   `console=` argument so `/dev/console` stays on the serial port.
 - On 7.0, the manual scale parameter is `drm_client_lib.scale=N`,
   not `drm_log.scale=N`. The 7.0 Makefile links `drm_log.o` into
-  `drm_client_lib.o`; the running 7.4 host exposes `scale` and
-  `active` under `/sys/module/drm_client_lib/parameters/`. Confirm
-  the same names on the 7.0 `pc-kernel` at boot.
+  `drm_client_lib.o`. Confirmed on the 7.0 `pc-kernel` at boot:
+  `/sys/module/drm_client_lib/parameters/` has `active` and `scale`;
+  `active=log`, `scale=1` by default, and `scale=2` when passed.
 - The gadget `cmdline.extra` is shared by run, recover and
   factory-reset boots. Enabling the arguments in `build.sh` therefore
   enables `drm_log` in core recovery as well.
 - Changing `cmdline.extra` changes the kernel command line measured
   for TPM FDE. Existing encrypted installs may need snapd to reseal,
-  or may fall back to the recovery-key prompt after an update.
+  or may fall back to the recovery-key prompt after an update. A
+  fresh encrypted install with the new cmdline auto-unlocked; updating
+  an existing encrypted install was not tested because the change was
+  reverted.
 
 ### 4K scaling in `drm_log`
 
 - Linux 7.0 uses `get_default_font()`. At 3840x2160 this selects
-  `TER16x32`, giving 240x67 characters at scale 1. That is still small
-  on a 4K monitor.
+  `TER16x32`, giving 240x67 characters at scale 1 (16x32 px cell).
+  Tested: legible at native size but small. At 1080p it selects
+  `VGA8x16`, giving the same 240x67 grid at 8x16 px; the 4K cell is
+  twice as large in pixels, not half the relative grid. With
+  `drm_client_lib.scale=2` at 4K the grid is 120x33 with 32x64 px
+  cells and is clearly readable, but has only 33 rows.
 - Linux 7.5 adds automatic integer scaling aimed at about 120x50
   characters. The posted patch uses
   `min(round(cols/120), round(rows/50))`; with 4K and `TER16x32` that
-  evaluates to scale 1. This needs a screenshot test rather than
-  assuming 7.5 solves 4K.
+  evaluates to scale 1. That may still be small at 4K.
 - Do not hardcode `scale=2` in the image cmdline. It makes text too
   large on smaller displays. Use it only for the temporary visibility
   test.
+- 7.0 `drm_log` also has no scrolling: it wraps `scanout->line` and
+  clears lines ahead, so new lines overwrite top rows with a moving
+  two-row gap and boot replay rotates out of order. Early info
+  messages are also missing on screen (see Test results).
 
 ### Plymouth, FDE and the initrd
 
@@ -65,27 +76,47 @@ screen.
   xkeyboard-config data under `/usr/share/X11/xkb`.
 - That Plymouth version predates the upstream `label-freetype` HiDPI
   use-after-free fix `dcf23c0a`. Scale 2 triggers the affected font
-  path. The 4K FDE prompt must be checked for crashes or bad text.
+  path. The 4K FDE prompt test never reached the pixel/HiDPI path
+  because Plymouth fell back to an invisible text display, so the
+  HiDPI font path remains unexercised at 4K.
 - Core currently has no user-passphrase unlock keyslot flow; the
   fallback prompt is the recovery-key prompt. It uses the same
   Plymouth display path as a future passphrase prompt.
-- `drm_log` probes connectors lazily on its first console write. That
-  may make the existing Plymouth “Could not initialize heads” race
-  worse, especially before the initrd FDE prompt. Compare baseline
-  and changed boots, and check the relationship to
-  `20261221-plymouth-reload-drm-heads-race.md`.
+- `drm_log` probes connectors lazily on its first console write.
+  Normal boot: first write about 5.4-5.9s, after Plymouth's 4.029s
+  retry. FDE recovery-key prompt: no console write until after unlock,
+  so connectors stay unprobed; Plymouth logs `Could not initialize
+  heads` at 1.227s and 9.112s and falls back to a non-graphical 80x25
+  text display on `/dev/tty1`, invisible with no fbcon. This is the
+  existing race in `20261221-plymouth-reload-drm-heads-race.md` made
+  fatal for prompt visibility.
 
 ### Recovery and text consoles
 
 - `drm_log` prints only kernel `kmsg`. It is output-only and does not
   provide a TTY or virtual console. Userspace text written to
   `/dev/tty0` or a VT is invisible without fbcon or kmscon.
-- Core Desktop currently masks `console-conf@.service`,
-  `getty@tty1.service` and `serial-console-conf@ttyS0.service`.
-  There is no local text recovery chooser today. The factory-reset
-  path is automated and shows a Plymouth message. If a local recovery
-  chooser is required, it needs a graphical UI or kmscon, not
+- Core Desktop masks `console-conf@.service` and `getty@tty1.service`.
+  In recovery, `serial-console-conf@ttyS0.service` runs briefly and
+  then starts `serial-getty@ttyS0`; serial root login works, but there
+  is no network/SSH and `/run/snapd-recovery-chooser-triggered` is
+  absent. There is no local text recovery chooser today. If a local
+  recovery chooser is required, it needs a graphical UI or kmscon, not
   `drm_log`.
+- `plymouth-show-recover.service` and
+  `plymouth-show-factory-reset.service` run `plymouth display-message`
+  (`Starting recovery system...` and `Resetting to factory
+  defaults...`). With `drm_log` and no fbcon, both messages are
+  invisible; the display stays on the 1280x800 firmware screen (and
+  manual `plymouth display-message` also produces no visible change).
+  Recovery `snap reboot --run` returns to run mode.
+- Factory reset also fails independently of `drm_log`: snapd errors
+  with `cannot write the marker file: open
+  /run/mnt/ubuntu-seed/device/fde/ubuntu-save.recovery.sealed-key.factory-reset:
+  no such file or directory`. Core26 uses `ubuntu-fde` LUKS tokens,
+  while snapd `writeFactoryResetMarker` expects a legacy sealed-key
+  file. The system stays stuck in factory-reset mode. Tracked in
+  `20261223-factory-reset-missing-legacy-sealed-key.md`.
 
 ### GRUB
 
@@ -107,26 +138,27 @@ screen.
 ## Progress
 
 - [x] Source change committed as `d9af826`: both default and debug
-  `cmdline_extra` in `build.sh` now have
+  `cmdline_extra` in `build.sh` added
   `drm_client_lib.active=log console=drm_log` before the serial
-  `console=`. No scale argument. `bash -n build.sh` passes.
+  `console=`. No scale argument. `bash -n build.sh` passed.
 - [x] Changed image built at commit `e3ed9b0` with a disk-backed
   `UCD_BUILD_DIR`. `pc-kernel 7.0.0-56.56` (store rev 4051), local
   snapd `2.76.3+gdev.81`, preseeded.
 - [x] Normal 4K boot tested and compared with the pre-change baseline.
 - [x] 4K FDE encrypted install and recovery-key prompt tested. The
-  prompt is invisible when `drm_log` replaces fbcon, so the shipped
-  change is blocked until that is fixed.
+  prompt is invisible when `drm_log` replaces fbcon.
 - [x] 4K `drm_log` visibility and scaling tested with
   `plymouth.enable=0`, no `quiet` and GDM masked.
-- [ ] Recovery/factory-reset 4K test still running.
-- Existing `/home/chrb/git/ubuntu-core-desktop/build/pc.img` is a
-  pre-change baseline image (no `drm_log`) paired with the Phase 4B
-  overlay and OVMF vars. Do not overwrite it.
-- `run-qemu.sh` hardcodes `xres=1050,yres=1050`; the 4K test needs a
+- [x] Recovery and factory-reset 4K tests completed. Both Plymouth
+  messages are invisible with `drm_log`; factory reset also fails on a
+  separate core26 sealed-key bug.
+- [x] Source change reverted in `29d0b29` because normal boot, FDE and
+  factory reset did not all pass. `build.sh` is back to the old
+  cmdline; `docs/build-tools.md` matches it again.
+- `run-qemu.sh` hardcodes `xres=1050,yres=1050`; the 4K tests needed a
   temporary QEMU invocation or copy with `xres=3840,yres=2160`.
-- `docs/build-tools.md` still shows the old `cmdline_extra`; update it
-  when the change is confirmed.
+- Existing-install TPM resealing after a cmdline change was not tested
+  because the change was reverted.
 
 ## Test results
 
@@ -144,7 +176,10 @@ screen.
 - Plymouth handoff: FAIL, existing race unchanged. Plymouth debug on
   the changed image shows `Could not initialize heads` at 1.284s,
   1.285s and 4.029s, `no pixel displays`, and the details fallback.
-  The same race and details fallback occur on the baseline.
+  The baseline also shows the details fallback instead of a graphical
+  splash; no 4K Plymouth debug log was captured on the baseline, and
+  the existing 1050x1050 record in
+  `20261221-plymouth-reload-drm-heads-race.md` shows the same race.
 - Regression in the visible fallback: baseline shows scrolling
   systemd details text through fbcon at 4K; changed shows only one
   tiny `drm_log` kernel line on black because fbcon/fbdev is gone.
@@ -160,20 +195,25 @@ screen.
   `SECUREBOOT=1`, `/dev/tpm0`, `ubuntu-save-enc` and
   `ubuntu-data-enc` LUKS containers, run-mode auto-unlock to
   GDM/desktop at 3840x2160, `drm_log` active and no `/dev/fb*`.
-- Forced recovery-key prompt with fresh TPM state: FAIL. TPM unseal
-  fails as expected and the system waits for the recovery key, but
-  the prompt is invisible. Plymouth logs `Could not initialize heads`
-  at 1.227s and 9.112s, then creates a non-graphical text display on
-  `/dev/tty1`; that 80x25 text display is not rendered because
-  `drm_log` has no fbcon. The display stays on the 1280x800 TianoCore
-  firmware screen until after unlock, when `drm_log` makes its first
-  console write and the desktop appears at 3840x2160.
+- Forcing the recovery-key prompt with fresh TPM state: PASS. TPM
+  unseal fails (`TPM_CC_Load: TPM_RC_INTEGRITY + TPM_RC_P +
+  TPM_RC_1` for `default` and `default-fallback`) and the system waits
+  for the recovery key.
+- Recovery-key prompt visibility: FAIL. Plymouth logs `Could not
+  initialize heads` at 1.227s and 9.112s, then creates a non-graphical
+  text display on `/dev/tty1`; that 80x25 text display is not rendered
+  because `drm_log` has no fbcon. The display stays on the 1280x800
+  TianoCore firmware screen until after unlock, when `drm_log` makes
+  its first console write and the desktop appears at 3840x2160. The
+  Plymouth debug log came from a second disposable run with
+  `plymouth.debug=file:...` added to grubenv.
 - No `label-freetype` HiDPI crash/use-after-free was seen, because the
   pixel prompt path never rendered. `DeviceScale` was unset in the
   initrd.
-- Keyboard input works: typing the 40-digit recovery key and Enter
-  unlocks and reaches GDM/desktop at 4K. Evidence: serial/journal logs
-  and PNG screenshots retained in local test scratch.
+- Keyboard input works: QMP `send-key` of the 40-digit recovery key and
+  Enter unlocks and reaches GDM/desktop at 4K. The journal records
+  auth success and `Cannot notify user of auth success: the auth
+  requestor is not available`. Physical keyboard input was not tested.
 
 ### 4K drm_log visibility and scaling
 
@@ -200,8 +240,47 @@ Test cmdline: `plymouth.enable=0`, no `quiet`, GDM masked/stopped,
   then jump to later `KERN_ERR`; cause not verified, possibly
   `CON_PRINTBUFFER`/nbcon drain across simpledrm to virtio_gpu).
 - Console handover: enabled ~0.22-0.24s, disabled ~1.40-1.44s,
-  re-enabled ~1.42-1.46s. No flicker/blank after mode switch; text
-  draws progressively over ~1.2-2s.
+  re-enabled ~1.42-1.46s. Early text is drawn at 1280x800 before the
+  mode switch; one 4K scale-2 frame was fully black at the switch.
+  After the first 4K frame, text draws progressively over ~1.2-2s and
+  is stable, with no flicker.
+
+### Recovery and factory reset
+
+- Normal 4K boot of the preserved encrypted state: PASS. `drm_log`
+  active, LUKS mapped, GDM/desktop at 3840x2160, SSH and serial root
+  login work.
+- `snap reboot --recover`: enters recovery mode with
+  `snapd_recovery_mode=recover`, `drm_log` active and no `/dev/fb*`.
+  LUKS auto-unlocks without a recovery-key prompt. The display stays
+  on the 1280x800 firmware screen while
+  `plymouth-show-recover.service` runs `plymouth display-message
+  --text='Starting recovery system...'`; after the first `drm_log`
+  write the 4K screen shows only one tiny kernel line. The recovery
+  message is invisible.
+- Recovery has no local chooser: `console-conf@` and `getty@tty1` are
+  masked, `serial-console-conf@ttyS0` runs briefly then starts
+  `serial-getty@ttyS0`, `/run/snapd-recovery-chooser-triggered` is
+  absent, network/SSH is down and serial root login works.
+  `snap reboot --run` returns to run mode.
+- `snap reboot --factory-reset`: enters factory-reset mode with
+  `snapd_recovery_mode=factory-reset`, `drm_log` active and no
+  `/dev/fb*`. `plymouth-show-factory-reset.service` runs
+  `plymouth display-message --text='Resetting to factory
+  defaults...'`, but the display stays on the 1280x800 firmware screen
+  and the message is invisible. Manual `plymouth display-message` also
+  produces no visible change.
+- Factory reset completion: FAIL independently of `drm_log`. snapd
+  task fails with `cannot write the marker file: open
+  /run/mnt/ubuntu-seed/device/fde/ubuntu-save.recovery.sealed-key.factory-reset:
+  no such file or directory`; core26 uses `ubuntu-fde` LUKS tokens,
+  while `writeFactoryResetMarker` expects a legacy sealed-key file.
+  The system stays in factory-reset mode and re-enters it on reboot;
+  `snap reboot --run` fails with unsupported mode `factory-reset`.
+  Tracked in `20261223-factory-reset-missing-legacy-sealed-key.md`.
+- Recovery/factory-reset boots were not re-run with `plymouth.debug`;
+  the same DRM head-init race as the FDE prompt is inferred from the
+  1280x800 firmware scanout and the first `drm_log` write timing.
 
 ## Plan
 
@@ -231,7 +310,8 @@ Test cmdline: `plymouth.enable=0`, no `quiet`, GDM masked/stopped,
    new cmdline to check TPM resealing.
 8. Update this issue with the exact diff, test results, screenshots
    and gaps. Keep the `build.sh` change only if normal boot, FDE and
-   factory reset all pass.
+   factory reset all pass. Result: the change was reverted in `29d0b29`
+   because the FDE and recovery/factory-reset messages are invisible.
 
 ## Open questions
 
@@ -239,8 +319,10 @@ Test cmdline: `plymouth.enable=0`, no `quiet`, GDM masked/stopped,
   changes, or a different fix for 4K with `TER16x32`?
 - Does the `pc-kernel` initrd need a newer Plymouth for the
   `label-freetype` HiDPI fix?
-- Does the existing Plymouth connector-probe race need to be fixed
-  in the initrd before enabling `drm_log`?
+- The existing Plymouth connector-probe race must be fixed before
+  enabling `drm_log`: with no fbcon, Plymouth's text fallback is
+  invisible. Should the fix make Plymouth probe/initialize DRM heads
+  reliably, or keep a framebuffer console available for fallback?
 - Is a local recovery UI required, or is serial/SSH recovery enough
   for Core Desktop?
 - Should GRUB get a scaled font/theme, or is the hidden menu enough?
@@ -248,6 +330,7 @@ Test cmdline: `plymouth.enable=0`, no `quiet`, GDM masked/stopped,
 ## References
 
 - `20261221-plymouth-reload-drm-heads-race.md`
+- `20261223-factory-reset-missing-legacy-sealed-key.md`
 - `20261221-track-efidrm-kernel-switch.md`
 - `20261221-switch-ubuntu-core-desktop-to-uefi-only.md`
 - `20261218-production-image-build-and-ssh-defaults.md`
