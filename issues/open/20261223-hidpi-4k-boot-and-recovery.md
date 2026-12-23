@@ -110,9 +110,11 @@ screen.
   `cmdline_extra` in `build.sh` now have
   `drm_client_lib.active=log console=drm_log` before the serial
   `console=`. No scale argument. `bash -n build.sh` passes.
-- [ ] Changed image build in progress, using a disk-backed
-  `UCD_BUILD_DIR` under `/var/tmp/opencode`.
-- [ ] Normal boot, 4K visibility, FDE and recovery VM tests.
+- [x] Changed image built at commit `e3ed9b0` with a disk-backed
+  `UCD_BUILD_DIR`. `pc-kernel 7.0.0-56.56` (store rev 4051), local
+  snapd `2.76.3+gdev.81`, preseeded.
+- [x] Normal 4K boot tested and compared with the pre-change baseline.
+- [ ] 4K visibility, FDE and recovery VM tests.
 - Existing `/home/chrb/git/ubuntu-core-desktop/build/pc.img` is a
   pre-change baseline image (no `drm_log`) paired with the Phase 4B
   overlay and OVMF vars. Do not overwrite it.
@@ -120,6 +122,32 @@ screen.
   temporary QEMU invocation or copy with `xres=3840,yres=2160`.
 - `docs/build-tools.md` still shows the old `cmdline_extra`; update it
   when the change is confirmed.
+
+## Test results
+
+### Normal 4K boot (changed vs pre-change baseline)
+
+- Boot reaches GDM/desktop at 3840x2160: PASS. GDM active, GNOME shell
+  running, CRTC mode 3840x2160.
+- `/proc/cmdline`: `drm_client_lib.active=log console=drm_log` appears
+  before the final serial `console=ttyS0,115200n8`.
+- `/sys/module/drm_client_lib/parameters/active` = `log`, `scale` = `1`.
+  `/proc/consoles` contains `drm_log0`.
+- No `/dev/fb*`, `/proc/fb` empty, vtconsole only `(S) dummy device`,
+  debugfs shows `drm_log` as internal client and no fbdev client.
+- Serial console and `systemd.journald.forward_to_console=1` output work.
+- Plymouth handoff: FAIL, existing race unchanged. Plymouth debug on
+  the changed image shows `Could not initialize heads` at 1.284s,
+  1.285s and 4.029s, `no pixel displays`, and the details fallback.
+  The same race and details fallback occur on the baseline.
+- Regression in the visible fallback: baseline shows scrolling
+  systemd details text through fbcon at 4K; changed shows only one
+  tiny `drm_log` kernel line on black because fbcon/fbdev is gone.
+  Both are 240x67 characters and unreadable at 4K. `drm_log` probes
+  connectors lazily at its first console write (about 5.4-5.9s),
+  after Plymouth's retry at 4.029s.
+- Consistent over two normal changed boots, one changed debug boot,
+  two baseline run-mode boots and one baseline fresh non-secure boot.
 
 ## Plan
 
