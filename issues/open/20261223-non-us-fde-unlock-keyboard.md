@@ -200,14 +200,19 @@ The matrix from the Phase 3 investigation classifies 99 layouts:
   `snap-early-boot-xkb-control` interface, snap-socket-only
   `/v2/system-early-boot-xkb` GET/POST endpoint, synchronous change
   creation helper, `BootCommandLineHasFragment`, and tests.
-  Independent verification approved the design; a follow-up fix is in
-  progress for the force-repair path, undone-change handling, localed
-  read ordering on unsupported systems, and an Ensure error downgrade.
+  Follow-up commit `bb08c22432` (`many: repair stale early boot XKB boot
+  config`) fixes the force-repair path, undone-change handling, localed
+  read ordering on unsupported systems, and Ensure error propagation;
+  independently verified and approved.
 - 2026-12-23: Phase 2 provd side implemented: provd commit
   `c23d3eae5e` adds the snapd HTTP-over-unix client and bounded wait
   after `SetX11Keyboard`; `provd-snap` commit `61dcd2db05` adds the
   app plug; root commit `170e271733` adds the gadget connection in
-  `build.sh`. Independent verification is in progress.
+  `build.sh`. Follow-up provd commit `67705e1a5f` makes 4xx API errors
+  fail fast and adds tests for `ready=false` and parent cancellation.
+  Independently verified and approved; remaining low-severity follow-ups:
+  the wizard UI does not display the sync error, stale snapd/provd snaps
+  fail only at wizard time, and there is no fragment/layout cross-check.
 - 2026-12-23: Phase 4 build/test path investigated. `build-snap.sh
   ubuntu-core-desktop-snapd` rebuilds and installs `snaps/snapd.snap`
   from the local snapd checkout. The initrd script lives inside the
