@@ -114,7 +114,10 @@ screen.
   `UCD_BUILD_DIR`. `pc-kernel 7.0.0-56.56` (store rev 4051), local
   snapd `2.76.3+gdev.81`, preseeded.
 - [x] Normal 4K boot tested and compared with the pre-change baseline.
-- [ ] 4K visibility, FDE and recovery VM tests.
+- [x] 4K FDE encrypted install and recovery-key prompt tested. The
+  prompt is invisible when `drm_log` replaces fbcon, so the shipped
+  change is blocked until that is fixed.
+- [ ] 4K visibility and recovery/factory-reset VM tests.
 - Existing `/home/chrb/git/ubuntu-core-desktop/build/pc.img` is a
   pre-change baseline image (no `drm_log`) paired with the Phase 4B
   overlay and OVMF vars. Do not overwrite it.
@@ -148,6 +151,27 @@ screen.
   after Plymouth's retry at 4.029s.
 - Consistent over two normal changed boots, one changed debug boot,
   two baseline run-mode boots and one baseline fresh non-secure boot.
+
+### FDE encrypted install and recovery-key prompt
+
+- Fresh Secure Boot + swtpm encrypted install at 4K: PASS.
+  `SECUREBOOT=1`, `/dev/tpm0`, `ubuntu-save-enc` and
+  `ubuntu-data-enc` LUKS containers, run-mode auto-unlock to
+  GDM/desktop at 3840x2160, `drm_log` active and no `/dev/fb*`.
+- Forced recovery-key prompt with fresh TPM state: FAIL. TPM unseal
+  fails as expected and the system waits for the recovery key, but
+  the prompt is invisible. Plymouth logs `Could not initialize heads`
+  at 1.227s and 9.112s, then creates a non-graphical text display on
+  `/dev/tty1`; that 80x25 text display is not rendered because
+  `drm_log` has no fbcon. The display stays on the 1280x800 TianoCore
+  firmware screen until after unlock, when `drm_log` makes its first
+  console write and the desktop appears at 3840x2160.
+- No `label-freetype` HiDPI crash/use-after-free was seen, because the
+  pixel prompt path never rendered. `DeviceScale` was unset in the
+  initrd.
+- Keyboard input works: typing the 40-digit recovery key and Enter
+  unlocks and reaches GDM/desktop at 4K. Evidence: serial/journal logs
+  and PNG screenshots retained in local test scratch.
 
 ## Plan
 
