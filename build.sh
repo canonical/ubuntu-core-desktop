@@ -2098,7 +2098,7 @@ if [[ ${arch} == arm64 ]]; then
 else
     serial_console=ttyS0
 fi
-cmdline_extra="systemd.journald.forward_to_console=1 systemd.journald.max_level_console=err console=${serial_console},115200n8"
+cmdline_extra="quiet splash systemd.journald.forward_to_console=1 systemd.journald.max_level_console=err console=${serial_console},115200n8"
 
 # Preseeding compiles AppArmor profiles for the image's kernel. The
 # build host's /sys/kernel/security/apparmor/features is not the target
