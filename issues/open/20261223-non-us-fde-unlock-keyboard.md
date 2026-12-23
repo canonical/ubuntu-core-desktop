@@ -229,6 +229,29 @@ The matrix from the Phase 3 investigation classifies 99 layouts:
   Build trap found: `build.sh` must get
   `PROVD_SOURCE_REPO=/home/chrb/git/ubuntu-desktop-provision` or it
   silently rebuilds provd from the older default GitHub branch.
+- 2026-12-23: Phase 4B completed. Repacked the pc-kernel 4051 initrd
+  with the Phase 3 `set-plymouth-keymap` and `get-arg`, preserving the
+  early microcode cpio (binutils `objcopy --update-section` corrupted
+  UKI headers, so a proper PE section replacement was used), signed it
+  with the snakeoil key, and built a fresh image with local snaps and
+  the repacked kernel. Verified: wizard `fr` wrote the expected
+  grubenv fragment, change Done, forced `testpcr=1` gave the French
+  prompt and AZERTY recovery-key unlock, `plymouth-set-keymap.service`
+  ran, normal reboot auto-unlocked. Non-wizard `localectl
+  set-x11-keymap ir` triggered the listener, updated grubenv and
+  resealed; forced `testpcr=1` started the prompt in Persian, Alt+Shift
+  toggled to US, and ASCII digits unlocked; normal reboot
+  auto-unlocked. Findings: installed Plymouth 24.004.60 displays the
+  last layout name (`English (US)`) in the prompt indicator while the
+  active group is the first layout (upstream fix c5164794 is not in the
+  installed version); Alt+Shift works with a ~0.25 s chord (a 10 ms
+  synthetic chord did not toggle); OVMF's secvar updater added the
+  Microsoft Option ROM UEFI CA 2023 to db on first boot after adding
+  snakeoil, changing PCR 7 (pre-setting `FirmwareSecvarUpdaterVersion=1`
+  or using pre-update vars avoids it); the TCG2 event log filled to
+  ~64 KiB with snakeoil in db but PCR 12 still extended. Shipping the
+  initrd change still needs the `ubuntu-core-initramfs` package and a
+  pc-kernel rebuild.
 - 2026-12-23: Phase 4 build/test path investigated. `build-snap.sh
   ubuntu-core-desktop-snapd` rebuilds and installs `snaps/snapd.snap`
   from the local snapd checkout. The initrd script lives inside the
@@ -420,13 +443,23 @@ The matrix from the Phase 3 investigation classifies 99 layouts:
 ## Verification Summary
 
 - Unit tests for symlink-aware `XKBConfigListener`, Core-model early-boot
-  XKB sync, command-line encoding/parsing, and the wait API.
-- Encrypted VM boot with Secure Boot and swtpm: wizard layout change,
-  `snapd.xkb` in `ubuntu-boot`, successful reseal, forced PCR 12 unseal
-  failure, recovery-key unlock with AZERTY and other layouts, then clean
-  TPM auto-unlock on a normal reboot.
-- Non-wizard GNOME Settings layout change reaches the initrd.
+  XKB sync, command-line encoding/parsing, variant/layout validation,
+  and the wait API; 153-case shell harness for `set-plymouth-keymap`.
+- Verified locally on an encrypted Secure Boot + swtpm VM with local
+  snapd/provd and a repacked pc-kernel initrd: wizard French layout
+  reaches grubenv, change/reseal succeeds, forced PCR 12 failure gives
+  an AZERTY prompt and AZERTY recovery-key unlock, then normal reboot
+  auto-unlocks. Non-wizard `localectl` Persian layout reaches the
+  initrd; Alt+Shift toggles to US for ASCII digits.
+- Not all matrix layouts were boot-tested: French and Persian were
+  exercised on the real prompt; the rest are covered by libxkbcommon
+  probes and the shell harness.
 - No direct bootloader edits; all command-line changes go through snapd.
+- Remaining follow-ups: prompt layout-toggle hint and Plymouth last-layout
+  indicator bug; wizard UI display of sync errors; shipping the
+  `ubuntu-core-initramfs`/pc-kernel rebuild; recovery-mode support
+  (`20261223-fde-recovery-mode-keyboard.md`); minor Phase 1/Phase 3
+  edge cases noted above.
 
 ## Upstream reporting notes
 
