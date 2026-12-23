@@ -1,0 +1,156 @@
+# HiDPI 4K text is unreadable in boot and recovery
+
+## Impact / Priority
+
+Priority: Medium. On a 4K display, regular-sized bitmap text in
+early boot and recovery is unreadable. Normal desktop sessions scale
+through Wayland, but the text before GDM (GRUB, kernel messages and
+some recovery paths) can be extremely small.
+
+This becomes a higher-risk change if `drm_log` is enabled without
+checking Plymouth. A failure there could hide the FDE unlock prompt
+or the factory-reset message. No 4K VM test has been run yet, so the
+actual readability of the Plymouth prompt is still unverified.
+
+## Motivation
+
+A 4K monitor is now common desktop hardware. Text that looks normal
+on a 1080p display is roughly half the physical size on a 4K display
+at the same resolution. The boot path should not depend on users
+reading tiny bitmap text, and recovery must stay usable on a 4K
+screen.
+
+## Current findings
+
+### Kernel support and command line
+
+- The store `pc-kernel` 7.0.0-48 config already has
+  `CONFIG_DRM_CLIENT_LOG=y`, `CONFIG_DRM_CLIENT_DEFAULT_FBDEV=y`,
+  `CONFIG_DRM_FBDEV_EMULATION=y`, `CONFIG_FONT_TER16x32=y`,
+  `CONFIG_DRM_PANIC=y` and `CONFIG_DRM_SIMPLEDRM=y`.
+- Selecting `drm_log` needs both `drm_client_lib.active=log` and
+  `console=drm_log`. `console=drm_log` must come before the serial
+  `console=` argument so `/dev/console` stays on the serial port.
+- On 7.0, the manual scale parameter is `drm_client_lib.scale=N`,
+  not `drm_log.scale=N`. The 7.0 Makefile links `drm_log.o` into
+  `drm_client_lib.o`; the running 7.4 host exposes `scale` and
+  `active` under `/sys/module/drm_client_lib/parameters/`. Confirm
+  the same names on the 7.0 `pc-kernel` at boot.
+- The gadget `cmdline.extra` is shared by run, recover and
+  factory-reset boots. Enabling the arguments in `build.sh` therefore
+  enables `drm_log` in core recovery as well.
+- Changing `cmdline.extra` changes the kernel command line measured
+  for TPM FDE. Existing encrypted installs may need snapd to reseal,
+  or may fall back to the recovery-key prompt after an update.
+
+### 4K scaling in `drm_log`
+
+- Linux 7.0 uses `get_default_font()`. At 3840x2160 this selects
+  `TER16x32`, giving 240x67 characters at scale 1. That is still small
+  on a 4K monitor.
+- Linux 7.5 adds automatic integer scaling aimed at about 120x50
+  characters. The posted patch uses
+  `min(round(cols/120), round(rows/50))`; with 4K and `TER16x32` that
+  evaluates to scale 1. This needs a screenshot test rather than
+  assuming 7.5 solves 4K.
+- Do not hardcode `scale=2` in the image cmdline. It makes text too
+  large on smaller displays. Use it only for the temporary visibility
+  test.
+
+### Plymouth, FDE and the initrd
+
+- The FDE prompt is Plymouth, not `drm_log`. The `pc-kernel` initrd
+  contains Plymouth `24.004.60+git20250831.4a3c171d-0ubuntu8`, DRM
+  rendering, HiDPI device-scale detection, libxkbcommon and the
+  xkeyboard-config data under `/usr/share/X11/xkb`.
+- That Plymouth version predates the upstream `label-freetype` HiDPI
+  use-after-free fix `dcf23c0a`. Scale 2 triggers the affected font
+  path. The 4K FDE prompt must be checked for crashes or bad text.
+- Core currently has no user-passphrase unlock keyslot flow; the
+  fallback prompt is the recovery-key prompt. It uses the same
+  Plymouth display path as a future passphrase prompt.
+- `drm_log` probes connectors lazily on its first console write. That
+  may make the existing Plymouth “Could not initialize heads” race
+  worse, especially before the initrd FDE prompt. Compare baseline
+  and changed boots, and check the relationship to
+  `20261221-plymouth-reload-drm-heads-race.md`.
+
+### Recovery and text consoles
+
+- `drm_log` prints only kernel `kmsg`. It is output-only and does not
+  provide a TTY or virtual console. Userspace text written to
+  `/dev/tty0` or a VT is invisible without fbcon or kmscon.
+- Core Desktop currently masks `console-conf@.service`,
+  `getty@tty1.service` and `serial-console-conf@ttyS0.service`.
+  There is no local text recovery chooser today. The factory-reset
+  path is automated and shows a Plymouth message. If a local recovery
+  chooser is required, it needs a graphical UI or kmscon, not
+  `drm_log`.
+
+### GRUB
+
+- GRUB normally runs two hidden stages with a 3-second timeout:
+  `ubuntu-seed` uses `grub-recovery.cfg` (Continue to run mode,
+  Recover, Install, Factory reset, UEFI Firmware Settings), then
+  `ubuntu-boot` uses `grub.cfg` (Run, Fallback).
+- The menu can be shown at the first stage by holding Shift or
+  pressing Esc/F4 during the hidden timeout. This needs no GRUB
+  setting edit.
+- Persistent visibility is not a supported setting. `timeout_style`
+  is baked into snapd's managed boot assets, and `grubenv` does not
+  load it. Editing `/EFI/ubuntu/grub.cfg` is unsupported and affects
+  the measured boot chain.
+- The recovery menu assigns hotkey `i` to both Install and Factory
+  reset; GRUB uses the first match, so `i` is ambiguous. GRUB text is
+  also unscaled on a 4K display.
+
+## Plan
+
+1. Add `drm_client_lib.active=log console=drm_log` before the serial
+   `console=` argument in the default and debug `cmdline_extra` in
+   `build.sh`. Do not add a scale argument.
+2. Build a changed image and a baseline image with `./go-build gnome`
+   and boot with `./go-run-gnome`, using a disk-backed build directory
+   and a 4K QEMU display.
+3. Normal boot check: verify the cmdline order, `drm_client_lib`
+   parameters, `drm_log` in `/proc/consoles`, no `/dev/fb0` or fbcon
+   attachment, working serial console, and Plymouth to GDM handoff.
+   Compare against the baseline for the existing Plymouth race.
+4. Visibility test: boot with `plymouth.enable=0`, without `quiet`
+   and with GDM masked. Capture PNG screenshots at 1080p and 4K with
+   default scale and with `drm_client_lib.scale=2`.
+5. FDE test: install an encrypted image with Secure Boot and swtpm,
+   verify automatic unlock, then force the recovery-key prompt by
+   booting with no or fresh TPM state. Check the 4K prompt, keyboard
+   input and unlock.
+6. Recovery test: from a disposable encrypted overlay, run
+   `snap reboot --recover` and `snap reboot --factory-reset`. Check
+   `drm_log` in `/proc/cmdline`, readable Plymouth messages at 4K,
+   and that factory reset completes. Record that no local text
+   recovery menu is expected.
+7. If practical, test an existing encrypted install updated to the
+   new cmdline to check TPM resealing.
+8. Update this issue with the exact diff, test results, screenshots
+   and gaps. Keep the `build.sh` change only if normal boot, FDE and
+   factory reset all pass.
+
+## Open questions
+
+- Should Ubuntu request a backport of the 7.5 `drm_log` scaling
+  changes, or a different fix for 4K with `TER16x32`?
+- Does the `pc-kernel` initrd need a newer Plymouth for the
+  `label-freetype` HiDPI fix?
+- Does the existing Plymouth connector-probe race need to be fixed
+  in the initrd before enabling `drm_log`?
+- Is a local recovery UI required, or is serial/SSH recovery enough
+  for Core Desktop?
+- Should GRUB get a scaled font/theme, or is the hidden menu enough?
+
+## References
+
+- `20261221-plymouth-reload-drm-heads-race.md`
+- `20261221-track-efidrm-kernel-switch.md`
+- `20261221-switch-ubuntu-core-desktop-to-uefi-only.md`
+- `20261218-production-image-build-and-ssh-defaults.md`
+- https://lists.freedesktop.org/archives/dri-devel/2026-November/618840.html
+- https://phoronix.com/news/Linux-7.5-Better-DRM-Log
