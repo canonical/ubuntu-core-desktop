@@ -213,6 +213,22 @@ The matrix from the Phase 3 investigation classifies 99 layouts:
   Independently verified and approved; remaining low-severity follow-ups:
   the wizard UI does not display the sync error, stale snapd/provd snaps
   fail only at wizard time, and there is no fragment/layout cross-check.
+- 2026-12-23: Phase 4A completed. Rebuilt local `snaps/snapd.snap`
+  (`2.76.3+gdev.81`, HEAD `bb08c22432`) and `snaps/provd.snap`
+  (provd `67705e1a5`), built a fresh encrypted Secure Boot + swtpm image
+  (pc-kernel 4051), and completed the real French wizard. `snap
+  connections provd` showed the gadget connection,
+  `ubuntu-boot/grubenv` had `snapd.xkb="fr,,," snapd.xkb.full="fr|||"`
+  (localed's `X11Model` was empty on this fresh image), `snap changes`
+  showed the extra-fragment change Done, and a normal reboot
+  auto-unlocked. Forced `testpcr=1` produced the recovery-key prompt
+  with the French layout and AZERTY Shift+top-row digits unlocked;
+  normal reboot auto-unlocked again. The stock 4051 initrd still has
+  the legacy single-layout parser, so Phase 4B repacks it with the
+  Phase 3 script to test `snapd.xkb.full`, fallback, and toggle.
+  Build trap found: `build.sh` must get
+  `PROVD_SOURCE_REPO=/home/chrb/git/ubuntu-desktop-provision` or it
+  silently rebuilds provd from the older default GitHub branch.
 - 2026-12-23: Phase 4 build/test path investigated. `build-snap.sh
   ubuntu-core-desktop-snapd` rebuilds and installs `snaps/snapd.snap`
   from the local snapd checkout. The initrd script lives inside the
@@ -358,8 +374,10 @@ The matrix from the Phase 3 investigation classifies 99 layouts:
 2. Run the wizard and select French (`fr`). Verify:
    - `/etc/writable/vconsole.conf` has the expected `XKB*` fields
      (`XKBLAYOUT=fr`; no `KEYMAP` line on current images).
-   - `ubuntu-boot` bootloader config contains `snapd.xkb="fr,pc105,,"`
-     (or the new encoding).
+   - `ubuntu-boot` bootloader config contains the expected fragment; on
+     current fresh images localed's `X11Model` is empty, so this is
+     `snapd.xkb="fr,,," snapd.xkb.full="fr|||"` rather than a `pc105`
+     model (or the new encoding).
    - `snap changes` shows `update-gadget-cmdline` completed and resealing
      succeeded.
 3. Reboot, stop at GRUB, press `e`, append `testpcr=1`, and boot. This
