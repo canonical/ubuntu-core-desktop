@@ -20,8 +20,10 @@ unlock encrypted storage.
 
 - The first-boot wizard backend (`provd`) calls
   `org.freedesktop.locale1.SetX11Keyboard(layout, model, variant,
-  options, false, false)`. `convert=false` leaves `KEYMAP=us` in
-  `/etc/vconsole.conf` and updates the `XKB*` fields.
+  options, false, false)`. `convert=false` does not set the console
+  keymap; on systemd-localed 259 it rewrites `/etc/writable/vconsole.conf`
+  with the `XKB*` fields and drops `KEYMAP` (the factory file had
+  `KEYMAP=us`).
 - `/etc/writable/vconsole.conf` is on the encrypted `ubuntu-data`
   partition. The initrd cannot read it before unlock.
 - The initrd contains `plymouth-set-keymap.service`, which runs before
@@ -75,6 +77,180 @@ unlock encrypted storage.
 - The recovery key parser accepts ASCII digits and optional spaces or
   hyphens. It does not accept localized digits.
 
+## Digit-entry failure modes
+
+The recovery-key parser accepts only ASCII digits 0-9 (plus spaces and
+hyphens). A user pressing a key expected to enter a digit can fail even
+when the initrd is locked to US QWERTY, and the active layout can also
+produce non-ASCII digits the parser rejects.
+
+### Relocated digit scancodes
+
+Physical keyboards send positions, not printed characters. Under a US
+keymap, a keycap whose digit sits at a different position sends another
+character:
+
+- Hungarian (`hu`): `0` is on the key left of `1` (the US `` ` ~ ``
+  position); the key right of `9` is `ö`. Pressing the key labelled `0`
+  under a US keymap emits `` ` `` or `~`.
+- Programmer Dvorak (`us/dvp`): digits are reordered on the Shift level
+  (`7 5 3 1 9 0 2 4 6 8`); pressing the key labelled `7` under a US
+  keymap emits `2` (or `@` unshifted). Classic Dvorak (`us/dvorak`)
+  keeps unshifted US digit positions and is not affected.
+- Thai Pattachote (`th/pat`): digit scancodes are relocated (`1` on
+  AE11, `6` on AE12, then `2`-`5`, `7`-`0` elsewhere); pressing the key
+  labelled `6` under a US keymap emits `-` or `_`.
+- Programmable firmware (QMK/ZMK/VIA) or swapped keycaps can also send
+  scancodes different from the printed legends.
+
+### Shifted number rows
+
+On layouts where digits are on the Shift level, holding Shift as the
+keycaps indicate sends US shifted symbols instead:
+
+- French/Belgian AZERTY (`fr`, `be`), French BÉPO (`fr/bepo`,
+  `fr/bepo_afnor`), Czech/Slovak QWERTZ (`cz`, `sk`), and Programmer
+  Dvorak (`us/dvp`). Under a US keymap Shift+top-row emits
+  `!@#$%^&*()`, not digits.
+- Lithuanian (`lt`) has ASCII digits on the AltGr level; unshifted and
+  shifted top-row keys produce accented letters.
+- Plain US, German, Russian, Ukrainian, Greek, Hebrew and most Latin
+  layouts keep ASCII digits unshifted; those layouts are not affected
+  by the Shift trap.
+
+### Hardware toggle states
+
+- A full-size numeric keypad with NumLock off sends navigation keys
+  (`Home`, `End`, `PgUp`, arrows, etc.) from the keys labelled `0`-`9`.
+  Plymouth starts with NumLock off and never enables it, so the keypad
+  is not a reliable fallback.
+- Embedded laptop Fn numpads output letters unless Fn/NumLock is active.
+
+### Input-layer and layout traps
+
+- Localized-digit layouts emit non-ASCII Unicode digits, which the
+  parser rejects: Arabic variants (`ara/digits`, `ara/azerty_digits`,
+  `ara/buckwalter`), Persian (`ir`), Devanagari (`in`/`in/deva`),
+  Bengali (`in/ben`, `bd`), Thai (`th`), Kazakh (`kz`), Vietnamese
+  (`vn/basic`), Armenian (`am`), Amharic (`et`), Lao (`la`). Some need
+  AltGr for ASCII digits (`ara/digits`, `in/deva`, `lt`), some need
+  Shift+AltGr (`ir`), and some have no main-block ASCII digits at all
+  (`th`, `kz`, `vn/basic`, `am`, `et`, `la`, `in/ben`).
+- Variants matter: base `ara`, `ara/qwerty`, `ir/winkeys`, `in/eng`,
+  `kz/ruskaz`, `vn/us`, `vn/qderty` keep ASCII digits unshifted, while
+  the variants above do not.
+- An East Asian IME in full-width mode produces `０`-`９`
+  (U+FF10-U+FF19), not ASCII digits. This is not expected at the initrd
+  prompt, but any future text-entry path should normalize or reject it.
+- The parser is text-based (systemd-ask-password input), so keypad
+  digits work once NumLock is on; it is not filtering raw top-row
+  keycodes. A raw keycode check would need both top-row and keypad
+  codes.
+
+### Layout matrix summary (xkb-data 2.46 / libxkbcommon 1.13.1)
+
+The matrix from the Phase 3 investigation classifies 99 layouts:
+
+- 68 layouts: unshifted ASCII digits at US positions (e.g. `us`, `gb`,
+  `de`, `es`, `it`, `pt`, `br`, `nl`, `dk`, `no`, `se`, `fi`, `pl`,
+  `ro`, `tr`, `ru`, `ua`, `gr`, `il`, base `ara`).
+- 10 layouts: digits on Shift (`be`, `cd`, `cz`, `dz`, `fr`, `ma`,
+  `ml`, `sk`, `sn`, `tg`; also `fr/bepo*`, `us/dvp`).
+- 6 layouts: digits on AltGr (`bt`, `in`, `ir`, `lt`, `mm`, `my`).
+- 1 layout: digits elsewhere (`hu`: `0` at TLDE).
+- 13 layouts: no main-block ASCII digits, numpad-only (`af`, `am`,
+  `bd`, `brai`, `et`, `gn`, `kh`, `kz`, `la`, `np`, `th`, `tz`, `vn`;
+  also `ara/buckwalter`, `in/ben`).
+- `custom` is not a real layout file and fails to compile.
+
+## Progress
+
+- 2026-12-23: Phase 0 reproduced end to end on an encrypted Secure Boot
+  + swtpm image with the real wizard selecting French (`fr`). After the
+  wizard, `/etc/writable/vconsole.conf` had `XKBLAYOUT=fr` and
+  `XKBMODEL=pc105` (no `KEYMAP` line), both symlinks remained, snapd
+  logged no `XKBConfigListener` event and created no
+  `update-gadget-cmdline` change, and `ubuntu-boot` had no `snapd.xkb`.
+  Appending `testpcr=1` at GRUB produced the real PCR policy failure and
+  a recovery-key prompt that used the US layout; the recovery key
+  unlocked and a normal reboot auto-unlocked again. The image had been
+  built with `--user test` (`InitialSetupEnable = false`), so the wizard
+  was enabled in the guest for the test rather than on literal first
+  boot.
+- 2026-12-23: Phase 1 implemented in the snapd fork as commit
+  `eb7b15fd09` (`many: sync early boot XKB config on Core Desktop`).
+  Independent verification found that the new release check rejected
+  Core Desktop's `ID=ubuntu-core` os-release; fixed in follow-up commit
+  `9ed477a12e` (`many: accept Core Desktop release in XKB check`) and
+  re-verified as approved. The listener changes and tests were verified
+  as sound, with stale-watch and first-write edge cases noted as
+  follow-up risks.
+- 2026-12-23: Phase 2 design drafted: a narrow
+  `snap-early-boot-xkb-control` interface and a
+  `/v2/system-early-boot-xkb` snap-socket endpoint, with `provd` posting
+  `sync` and polling until the committed ubuntu-boot command line
+  contains the expected fragment. Independent review approved the
+  approach with corrections: the helper must synchronously create the
+  change, readiness must check the quoted fragment in
+  `snapd_full_cmdline_args` plus change/state/pending status, the
+  access checker must reject the main snapd socket, and not-seeded,
+  busy and unchanged-fragment cases need retryable handling.
+- 2026-12-23: Phase 2 snapd side implemented in commit `c23a836dfd`
+  (`many: add early boot XKB sync API for the wizard`): new
+  `snap-early-boot-xkb-control` interface, snap-socket-only
+  `/v2/system-early-boot-xkb` GET/POST endpoint, synchronous change
+  creation helper, `BootCommandLineHasFragment`, and tests.
+  Independent verification approved the design; a follow-up fix is in
+  progress for the force-repair path, undone-change handling, localed
+  read ordering on unsupported systems, and an Ensure error downgrade.
+- 2026-12-23: Phase 2 provd side implemented: provd commit
+  `c23d3eae5e` adds the snapd HTTP-over-unix client and bounded wait
+  after `SetX11Keyboard`; `provd-snap` commit `61dcd2db05` adds the
+  app plug; root commit `170e271733` adds the gadget connection in
+  `build.sh`. Independent verification is in progress.
+- 2026-12-23: Phase 4 build/test path investigated. `build-snap.sh
+  ubuntu-core-desktop-snapd` rebuilds and installs `snaps/snapd.snap`
+  from the local snapd checkout. The initrd script lives inside the
+  `pc-kernel` snap's `kernel.efi`; local testing needs repacking the
+  initrd and signing the UKI with the snakeoil key, with that cert
+  added to the OVMF `db` before first boot (changing trust after
+  sealing forces a recovery-key unlock). Shipping the initrd change
+  still needs the `ubuntu-core-initramfs` package uploaded and a
+  `pc-kernel` rebuild on Launchpad.
+- 2026-12-23: Phase 3 investigation completed. Chosen direction: keep
+  the legacy `snapd.xkb` argument for compatibility and add a companion
+  `snapd.xkb.full` argument using `|` as the field separator
+  (`layouts|model|variants|options`), so commas remain available for
+  XKB layout and variant lists. `set-plymouth-keymap` should prefer the
+  full argument, validate layout names, append a `us` fallback if
+  absent, add a group toggle option when there are multiple layouts,
+  and fall back to `us` on invalid input. A prompt hint for the layout
+  toggle may be added. Boot tests are still required to verify
+  Plymouth's multi-layout and toggle behaviour.
+- 2026-12-23: Phase 3 implemented in the snapd fork as commit
+  `9ca33298d8` (`many: encode full XKB layout list for early boot`) and
+  approved by independent verification. Follow-up commit `b99d165e8d`
+  (`many: validate XKB variants and normalise localed lists`) addresses
+  variant-name validation, whitespace around localed options,
+  trailing-comma layouts, control characters, and the nested test's
+  non-existent `uk` layout; independently verified and approved. Minor
+  follow-ups: shorter raw variant lists with empty layouts are still
+  rejected by Go validation, `variant_exists` can print grep stderr for
+  a missing layout file, one `set -e` style latent issue, residual
+  Go/shell charset differences, and an invalid `grp:` option suppresses
+  the fallback toggle. The prompt layout-toggle hint was deferred
+  because the chord depends on the preserved `grp:` option.
+
+- 2026-12-23: Regular Ubuntu Core checked. Its terminal first-boot
+  `console-conf` has no keyboard-layout step (verified on a fresh UC26
+  image and source), so there is no "selected layout ignored" bug
+  there. It uses the same initrd Plymouth recovery-key prompt and
+  `plymouth-set-keymap.service`, but no `snapd.xkb` is written: snapd's
+  early-boot XKB gate is hybrid/Core Desktop-only. Existing console-conf
+  layout gaps are Launchpad #1621378 and #1943504; a new upstream snapd
+  issue would be for non-hybrid Core early-boot XKB propagation, with
+  recovery mode separate.
+
 ## Plan
 
 ### Phase 0: Reproduce and confirm the current failure
@@ -83,8 +259,9 @@ unlock encrypted storage.
    TPM auto-unlock works before changing anything.
 2. Complete the wizard with a non-US layout, for example French
    (`fr`, AZERTY). On the running system verify:
-   - `/etc/writable/vconsole.conf` contains `KEYMAP=us` and the expected
-     `XKBLAYOUT=fr`, `XKBMODEL`, `XKBVARIANT`, and `XKBOPTIONS`.
+   - `/etc/writable/vconsole.conf` contains the expected
+     `XKBLAYOUT=fr`, `XKBMODEL`, `XKBVARIANT`, and `XKBOPTIONS` (on
+     current images there is no `KEYMAP` line after the wizard).
    - `/etc/vconsole.conf` and `/etc/default/keyboard` are still symlinks
      to the writable file.
    - `snapd` debug logs show no `XKBConfigListener` event and no
@@ -174,7 +351,8 @@ unlock encrypted storage.
 
 1. Build a fresh encrypted test image with the listener and wait fixes.
 2. Run the wizard and select French (`fr`). Verify:
-   - `/etc/writable/vconsole.conf` has `KEYMAP=us` and `XKBLAYOUT=fr`.
+   - `/etc/writable/vconsole.conf` has the expected `XKB*` fields
+     (`XKBLAYOUT=fr`; no `KEYMAP` line on current images).
    - `ubuntu-boot` bootloader config contains `snapd.xkb="fr,pc105,,"`
      (or the new encoding).
    - `snap changes` shows `update-gadget-cmdline` completed and resealing
@@ -226,6 +404,57 @@ unlock encrypted storage.
   TPM auto-unlock on a normal reboot.
 - Non-wizard GNOME Settings layout change reaches the initrd.
 - No direct bootloader edits; all command-line changes go through snapd.
+
+## Upstream reporting notes
+
+Core Desktop and regular Ubuntu Core have different problems and should
+be reported separately.
+
+### Core Desktop
+
+- Clear defect: the wizard offers keyboard selection, the selected
+  layout is written to localed, but the initrd FDE prompt ignores it.
+- Impact today is recovery-key entry (no passphrase/PIN keyslots are
+  created yet), but AZERTY/Czech/Slovak/Programmer Dvorak/BEPO users
+  following keycaps get symbols; Hungarian users get the wrong
+  character for `0`; localized-digit layouts need the US fallback
+  toggle and a hint to discover it.
+- Fix path tracked in this issue: snapd listener/Core gate, narrow
+  snapd trigger/wait API, `snapd.xkb.full` encoding, initrd validation
+  and US fallback/toggle, and run-mode first; recovery mode separately.
+
+### Regular Ubuntu Core
+
+- No "selected layout ignored" bug: `console-conf` has no keyboard
+  layout step and stores no layout. On a fresh UC26 image
+  `/etc/writable/vconsole.conf` only had `KEYMAP=us` and
+  `/etc/default/keyboard` was absent.
+- The same initrd recovery-key prompt and `plymouth-set-keymap.service`
+  are present in UC26 kernel snaps, but nothing supplies `snapd.xkb`:
+  run-mode and recovery-mode `grubenv` have no fragment, and snapd's
+  early-boot XKB gate is hybrid/Core Desktop-only
+  (`CheckHybridQuestingRelease`).
+- Upstream report should cover:
+  1. `console-conf`/subiquity: no keyboard layout selection; non-US
+     users cannot type `@` etc. during first boot. Existing Launchpad
+     #1621378 and #1943504; add UC26 evidence and FDE impact rather than
+     opening a duplicate.
+  2. snapd: non-hybrid Core early-boot XKB propagation; decide how a
+     regular-Core layout is selected (`console-conf` or `localectl`) and
+     update/reseal the run-mode command line. Recovery-mode command-line
+     support is separate.
+  3. core-initrd/pc-kernel: no change needed for 26.04+; the service is
+     already in regular Core 26.04 kernel initrds; older kernels
+     (24.04-25.10) lack it.
+- The digit-entry failure modes above apply on regular Core too: a user
+  pressing a key labelled 0-9 can get the wrong character under the US
+  prompt. Severity today is limited to recovery-key entry (digits-only),
+  not a passphrase/PIN lockout, because regular Core's passphrase/PIN
+  APIs are hybrid-gated and not used by the current flow. Do not frame
+  the upstream report as a passphrase lockout.
+- Not yet verified live: an encrypted regular-Core boot with forced TPM
+  unseal failure; `localectl` behavior on Core 26; practical failure
+  rate for digits-only recovery keys.
 
 ## Related
 
