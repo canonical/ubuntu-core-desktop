@@ -117,7 +117,9 @@ screen.
 - [x] 4K FDE encrypted install and recovery-key prompt tested. The
   prompt is invisible when `drm_log` replaces fbcon, so the shipped
   change is blocked until that is fixed.
-- [ ] 4K visibility and recovery/factory-reset VM tests.
+- [x] 4K `drm_log` visibility and scaling tested with
+  `plymouth.enable=0`, no `quiet` and GDM masked.
+- [ ] Recovery/factory-reset 4K test still running.
 - Existing `/home/chrb/git/ubuntu-core-desktop/build/pc.img` is a
   pre-change baseline image (no `drm_log`) paired with the Phase 4B
   overlay and OVMF vars. Do not overwrite it.
@@ -172,6 +174,34 @@ screen.
 - Keyboard input works: typing the 40-digit recovery key and Enter
   unlocks and reaches GDM/desktop at 4K. Evidence: serial/journal logs
   and PNG screenshots retained in local test scratch.
+
+### 4K drm_log visibility and scaling
+
+Test cmdline: `plymouth.enable=0`, no `quiet`, GDM masked/stopped,
+`drm_client_lib.active=log console=drm_log` before serial `console=`.
+
+| Case | Result | Grid / cell |
+| --- | --- | --- |
+| 1080p, default scale | PASS | 240x67, 8x16 px |
+| 4K, default scale 1 | PASS | 240x67, 16x32 px |
+| 4K, `drm_client_lib.scale=2` | PASS | 120x33, 32x64 px |
+
+- `drm_log` renders kernel text in all three cases; no blank screen,
+  Plymouth or GDM overlay. `drm_log0` is in `/proc/consoles`,
+  `/proc/fb` is empty, no `/dev/fb*`, vtconsole is dummy.
+- 4K scale 1 is legible at native size but small; scale 2 is clearly
+  readable (~2x linear size) with only 33 rows. Scale 2 is test-only,
+  not in the shipped cmdline.
+- `drm_log` issues found: no scrolling/circular wrap (Linux 7.0 wraps
+  `scanout->line` and clears lines ahead, so new lines overwrite top
+  rows with a moving 2-row gap; boot replay exceeds rows and rotates
+  order, worse at scale 2); early info messages are missing on screen
+  (only the first ~63 console records through `ACPI: FACS` at 1080p,
+  then jump to later `KERN_ERR`; cause not verified, possibly
+  `CON_PRINTBUFFER`/nbcon drain across simpledrm to virtio_gpu).
+- Console handover: enabled ~0.22-0.24s, disabled ~1.40-1.44s,
+  re-enabled ~1.42-1.46s. No flicker/blank after mode switch; text
+  draws progressively over ~1.2-2s.
 
 ## Plan
 
