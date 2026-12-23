@@ -104,6 +104,23 @@ screen.
   reset; GRUB uses the first match, so `i` is ambiguous. GRUB text is
   also unscaled on a 4K display.
 
+## Progress
+
+- [x] Source change committed as `d9af826`: both default and debug
+  `cmdline_extra` in `build.sh` now have
+  `drm_client_lib.active=log console=drm_log` before the serial
+  `console=`. No scale argument. `bash -n build.sh` passes.
+- [ ] Changed image build in progress, using a disk-backed
+  `UCD_BUILD_DIR` under `/var/tmp/opencode`.
+- [ ] Normal boot, 4K visibility, FDE and recovery VM tests.
+- Existing `/home/chrb/git/ubuntu-core-desktop/build/pc.img` is a
+  pre-change baseline image (no `drm_log`) paired with the Phase 4B
+  overlay and OVMF vars. Do not overwrite it.
+- `run-qemu.sh` hardcodes `xres=1050,yres=1050`; the 4K test needs a
+  temporary QEMU invocation or copy with `xres=3840,yres=2160`.
+- `docs/build-tools.md` still shows the old `cmdline_extra`; update it
+  when the change is confirmed.
+
 ## Plan
 
 1. Add `drm_client_lib.active=log console=drm_log` before the serial
