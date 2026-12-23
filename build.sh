@@ -2106,7 +2106,7 @@ if [[ ${arch} == arm64 ]]; then
 else
     serial_console=ttyS0
 fi
-cmdline_extra="quiet splash systemd.journald.forward_to_console=1 systemd.journald.max_level_console=err console=${serial_console},115200n8"
+cmdline_extra="quiet splash systemd.journald.forward_to_console=1 systemd.journald.max_level_console=err drm_client_lib.active=log console=drm_log console=${serial_console},115200n8"
 
 # Preseeding compiles AppArmor profiles for the image's kernel. The
 # build host's /sys/kernel/security/apparmor/features is not the target
@@ -2657,7 +2657,7 @@ if [[ -z ${FAKEROOTKEY:-} ]]; then
 fi
 
 if [[ ${debug} == 1 ]]; then
-    cmdline_extra="snapd.debug=1 systemd.log_target=console systemd.journald.forward_to_console=1 console=${serial_console},115200n8"
+    cmdline_extra="snapd.debug=1 systemd.log_target=console systemd.journald.forward_to_console=1 drm_client_lib.active=log console=drm_log console=${serial_console},115200n8"
 fi
 
 BUILD_DIR="${build_dir}"
