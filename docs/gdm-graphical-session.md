@@ -928,6 +928,29 @@ Upstream notes (recorded): mutter should accept sticky 1777
 tmpfs per-USER, not per-snap — the cross-uid collision is inherent
 for any multi-user snap writing /tmp content.
 
+## On-demand Xwayland restarts IBus: keep x11 off Wayland apps
+
+Mutter starts Xwayland when the first client connects to
+`@/tmp/.X11-unix/X0`. On `init-xserver` gnome-shell then runs
+`restartDaemon(['--xim'])` (js/ui/windowManager.js), because on this
+image IBus is spawned by the shell rather than by the
+`org.freedesktop.IBus.session.GNOME` unit. `ibus-daemon -r --xim`
+replaces the running daemon first and then execs
+`/usr/libexec/ibus-x11 --kill-daemon`, which the session snap has no
+layout for: ENOENT, the new daemon exits 1 and the session is left
+without IBus (Myna: "Typing unavailable ... no IBus daemon answers").
+- The X client need not be an X11 app. Without a hardware GL driver
+  (virtio-vga without virgl, as in QEMU and the CI gate), Mesa's EGL
+  retries with Zink, and Zink's `vkEnumeratePhysicalDevices` runs the
+  implicit `VK_LAYER_MESA_device_select` layer, which falls back from
+  its Wayland probe to `xcb_connect` whenever `DISPLAY` is set. App
+  Center (Flutter/GTK, Wayland client) triggers this on startup.
+- Connect `x11` only for snaps that really need X11. For a Wayland
+  client the probe is then denied by AppArmor (`denied="connect" ...
+  peer_addr="@/tmp/.X11-unix/X0"`) and the app carries on: App Center
+  and Myna's HUD both log that line and work. The ibus-x11 gap remains
+  for genuine X11 apps.
+
 ## D-Bus name binds: one name per slot, rules land only on referencing apps
 
 snapd's dbus interface (interfaces/builtin/dbus.go): each dbus slot
